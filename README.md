@@ -28,7 +28,7 @@ cargo build --release && ln -sf "$(pwd)/target/release/tokctl" ~/.local/bin/tokc
 
 Rust 1.95+, edition 2021. The checkout pins its development toolchain in `rust-toolchain.toml`. SQLite is bundled, so no system `libsqlite` is needed.
 
-First run ingests your local Claude/Codex JSONL and any Cursor CSV cache into `$XDG_DATA_HOME/tokctl/cache.db`. Subsequent runs reuse unchanged files and fully replace changed files. `tokctl ui --demo` is the exception: it seeds a separate synthetic cache and opens the UI against that cache only.
+First run ingests your local Claude/Codex JSONL and any Cursor CSV cache into `$XDG_DATA_HOME/tokctl/cache.db`. Later runs reuse unchanged files and fully replace changed files. `tokctl ui --demo` is the exception: it seeds a separate synthetic cache and opens the UI against that cache only.
 
 ---
 
