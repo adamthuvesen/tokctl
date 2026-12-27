@@ -213,8 +213,9 @@ fn build_breakdown(
         b.delta
             .cost_delta
             .abs()
-            .partial_cmp(&a.delta.cost_delta.abs())
-            .unwrap_or(std::cmp::Ordering::Equal)
+            .total_cmp(&a.delta.cost_delta.abs())
+            .then_with(|| b.delta.token_delta.abs().cmp(&a.delta.token_delta.abs()))
+            .then_with(|| a.key.cmp(&b.key))
     });
     let positive = rows
         .iter()
@@ -421,6 +422,32 @@ mod tests {
         .unwrap();
         let source = report.breakdowns.get("source").unwrap();
         assert_eq!(source.positive[0].label, "codex");
+    }
+
+    #[test]
+    fn equal_cost_deltas_rank_by_tokens_then_key() {
+        let row = |model: &str, input| EventRow {
+            source: Source::Codex,
+            repo_key: None,
+            repo_label: NO_REPO_SENTINEL.to_owned(),
+            model: model.to_owned(),
+            session_id: "s".to_owned(),
+            input,
+            output: 0,
+            cache_read: 0,
+            cache_write: 0,
+            cost_usd: 0.0,
+        };
+        let rows = [
+            row("d", 1),
+            row("b", 1),
+            row("busiest", 9),
+            row("c", 1),
+            row("a", 1),
+        ];
+        let breakdown = build_breakdown(CompareDimension::Model, &rows, &[], 4).unwrap();
+        let labels: Vec<_> = breakdown.positive.iter().map(|r| &r.label).collect();
+        assert_eq!(labels, ["busiest", "a", "b", "c"]);
     }
 
     #[test]

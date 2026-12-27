@@ -238,6 +238,55 @@ fn no_cache_repo_filter_rejects_ambiguous_display_names() {
     assert!(stderr.contains(right_repo.to_str().expect("utf8 right repo")));
 }
 
+fn repo_report_json(workspace: &std::path::Path, cwd: &std::path::Path, repo: &str) -> String {
+    let output = tokctl()
+        .args(["repo", repo, "--no-cache", "--json", "--codex-dir"])
+        .arg(workspace.join("codex"))
+        .current_dir(cwd)
+        .output()
+        .expect("run tokctl repo");
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).expect("utf8 stdout")
+}
+
+#[test]
+fn full_repo_path_excludes_siblings_sharing_its_prefix() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let codex_root = workspace.path().join("codex");
+    let dev = fs::canonicalize(workspace.path())
+        .expect("canonical")
+        .join("dev");
+    fs::create_dir_all(&codex_root).expect("codex root");
+    for name in ["app", "app-old"] {
+        fs::create_dir_all(dev.join(name).join(".git")).expect("repo");
+        write_codex_session(&codex_root, &format!("{name}.jsonl"), &dev.join(name), name);
+    }
+
+    for path in [dev.join("app"), dev.join("app/")] {
+        let report = repo_report_json(workspace.path(), workspace.path(), path.to_str().unwrap());
+        assert!(report.contains("\"app\""), "{report}");
+        assert!(!report.contains("app-old"), "{report}");
+    }
+}
+
+#[test]
+fn submodule_usage_is_not_attributed_to_the_repo_tokctl_runs_in() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let codex_root = workspace.path().join("codex");
+    let submodule = workspace.path().join("super/sub");
+    let elsewhere = workspace.path().join("elsewhere/src");
+    fs::create_dir_all(&codex_root).expect("codex root");
+    fs::create_dir_all(workspace.path().join("super/.git/modules/sub")).expect("submodule git dir");
+    fs::create_dir_all(&submodule).expect("submodule");
+    fs::write(submodule.join(".git"), "gitdir: ../.git/modules/sub\n").expect("submodule pointer");
+    fs::create_dir_all(workspace.path().join("elsewhere/.git")).expect("unrelated repo");
+    fs::create_dir_all(&elsewhere).expect("unrelated folder");
+    write_codex_session(&codex_root, "sub.jsonl", &submodule, "sub-session");
+
+    let report = repo_report_json(workspace.path(), &elsewhere, "sub");
+    assert!(report.contains("\"sub\""), "{report}");
+}
+
 #[test]
 fn concurrent_processes_replace_changed_snapshots_once() {
     let workspace = tempfile::tempdir().unwrap();
