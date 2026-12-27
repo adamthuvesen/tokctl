@@ -11,7 +11,9 @@ pub struct PriceEntry {
     pub cache_write: f64,
 }
 
-// USD per 1M tokens. Last verified 2026-11-12 for Claude 5 and GPT-6 models, 2026-04 for the rest.
+// USD per 1M tokens, standard speed. Last verified 2026-12-27 for Claude 5, GPT-6, GPT-5.6, and GPT-5.1 models,
+// 2026-04 for the rest. Sources: https://platform.claude.com/docs/en/about-claude/pricing and
+// https://developers.openai.com/api/docs/pricing (retired models: their page under /api/docs/models/).
 const PRICES: &[(&str, PriceEntry)] = &[
     // Anthropic
     (
@@ -33,6 +35,15 @@ const PRICES: &[(&str, PriceEntry)] = &[
         },
     ),
     (
+        "claude-opus-5-6",
+        PriceEntry {
+            input: 4.0,
+            output: 20.0,
+            cache_read: 0.2,
+            cache_write: 5.0,
+        },
+    ),
+    (
         "claude-opus-5-5",
         PriceEntry {
             input: 4.0,
@@ -48,6 +59,15 @@ const PRICES: &[(&str, PriceEntry)] = &[
             output: 25.0,
             cache_read: 0.5,
             cache_write: 6.25,
+        },
+    ),
+    (
+        "claude-sonnet-5-6",
+        PriceEntry {
+            input: 2.0,
+            output: 10.0,
+            cache_read: 0.1,
+            cache_write: 2.5,
         },
     ),
     (
@@ -225,7 +245,25 @@ const PRICES: &[(&str, PriceEntry)] = &[
         },
     ),
     // Short-context rates, for up to 272K input tokens. A longer prompt costs more, which this table does not model.
-    // GPT-6: cache_write uses OpenAI's 30-minute cache-write tier.
+    // GPT-6 and GPT-5.6: cache_write uses OpenAI's 30-minute cache-write tier.
+    (
+        "gpt-6.3-astra",
+        PriceEntry {
+            input: 8.0,
+            output: 40.0,
+            cache_read: 0.4,
+            cache_write: 10.0,
+        },
+    ),
+    (
+        "gpt-6.2-astra",
+        PriceEntry {
+            input: 8.0,
+            output: 40.0,
+            cache_read: 0.4,
+            cache_write: 10.0,
+        },
+    ),
     (
         "gpt-6-astra",
         PriceEntry {
@@ -233,6 +271,15 @@ const PRICES: &[(&str, PriceEntry)] = &[
             output: 50.0,
             cache_read: 1.0,
             cache_write: 12.5,
+        },
+    ),
+    (
+        "gpt-6.2-sol",
+        PriceEntry {
+            input: 2.0,
+            output: 10.0,
+            cache_read: 0.1,
+            cache_write: 2.5,
         },
     ),
     (
@@ -271,6 +318,43 @@ const PRICES: &[(&str, PriceEntry)] = &[
             cache_write: 0.125,
         },
     ),
+    // OpenAI routes the bare `gpt-5.6` alias to GPT-5.6 Sol.
+    (
+        "gpt-5.6",
+        PriceEntry {
+            input: 5.0,
+            output: 30.0,
+            cache_read: 0.5,
+            cache_write: 6.25,
+        },
+    ),
+    (
+        "gpt-5.6-sol",
+        PriceEntry {
+            input: 5.0,
+            output: 30.0,
+            cache_read: 0.5,
+            cache_write: 6.25,
+        },
+    ),
+    (
+        "gpt-5.6-terra",
+        PriceEntry {
+            input: 2.0,
+            output: 12.0,
+            cache_read: 0.2,
+            cache_write: 2.5,
+        },
+    ),
+    (
+        "gpt-5.6-luna",
+        PriceEntry {
+            input: 0.2,
+            output: 1.2,
+            cache_read: 0.02,
+            cache_write: 0.25,
+        },
+    ),
     (
         "gpt-5",
         PriceEntry {
@@ -301,18 +385,27 @@ const PRICES: &[(&str, PriceEntry)] = &[
     (
         "gpt-5.1",
         PriceEntry {
-            input: 1.75,
-            output: 14.0,
-            cache_read: 0.175,
+            input: 1.25,
+            output: 10.0,
+            cache_read: 0.125,
+            cache_write: 0.0,
+        },
+    ),
+    (
+        "gpt-5.1-codex",
+        PriceEntry {
+            input: 1.25,
+            output: 10.0,
+            cache_read: 0.125,
             cache_write: 0.0,
         },
     ),
     (
         "gpt-5.1-codex-max",
         PriceEntry {
-            input: 1.75,
-            output: 14.0,
-            cache_read: 0.175,
+            input: 1.25,
+            output: 10.0,
+            cache_read: 0.125,
             cache_write: 0.0,
         },
     ),
@@ -610,6 +703,29 @@ mod tests {
             1_000_000,
         );
         assert!((cost_of(&e, None) - 58.2).abs() < 1e-9);
+    }
+
+    #[test]
+    fn current_models_cost_one_million_tokens_of_each_kind() {
+        // Input + output + cache read + cache write, USD per MTok.
+        for (model, usd) in [
+            ("claude-opus-5-6", 4.0 + 20.0 + 0.2 + 5.0),
+            ("claude-sonnet-5-6", 2.0 + 10.0 + 0.1 + 2.5),
+            ("gpt-6.3-astra", 8.0 + 40.0 + 0.4 + 10.0),
+            ("gpt-6.2-astra", 8.0 + 40.0 + 0.4 + 10.0),
+            ("gpt-6.2-sol", 2.0 + 10.0 + 0.1 + 2.5),
+            ("gpt-5.6", 5.0 + 30.0 + 0.5 + 6.25),
+            ("gpt-5.6-sol", 5.0 + 30.0 + 0.5 + 6.25),
+            ("gpt-5.6-terra", 2.0 + 12.0 + 0.2 + 2.5),
+            ("gpt-5.6-luna", 0.2 + 1.2 + 0.02 + 0.25),
+            ("gpt-5.1", 1.25 + 10.0 + 0.125),
+            ("gpt-5.1-codex", 1.25 + 10.0 + 0.125),
+            ("gpt-5.1-codex-max", 1.25 + 10.0 + 0.125),
+        ] {
+            let e = event(model, 1_000_000, 1_000_000, 1_000_000, 1_000_000);
+            let cost = cost_of(&e, None);
+            assert!((cost - usd).abs() < 1e-9, "{model}: {cost} != {usd}");
+        }
     }
 
     #[test]
