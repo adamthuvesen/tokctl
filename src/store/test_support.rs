@@ -42,6 +42,8 @@ pub fn event_row(
         explicit_cost_usd: None,
         cost_provenance: "legacy".into(),
         message_id: None,
+        cache_write_1h: 0,
+        request_prompt: None,
     }
 }
 

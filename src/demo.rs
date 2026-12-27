@@ -250,6 +250,8 @@ fn demo_event(
                 output_tokens: output,
                 cache_read_tokens: cache_read,
                 cache_write_tokens: cache_write,
+                cache_write_1h_tokens: 0,
+                request_prompt_tokens: None,
                 explicit_cost_usd: None,
             },
             None,
@@ -279,6 +281,8 @@ fn demo_event(
             pricing::signature()
         },
         message_id: None,
+        cache_write_1h: 0,
+        request_prompt: None,
     }
 }
 

@@ -161,6 +161,8 @@ fn parse_row(
         output_tokens,
         cache_read_tokens,
         cache_write_tokens,
+        cache_write_1h_tokens: 0,
+        request_prompt_tokens: None,
         explicit_cost_usd,
     };
 
