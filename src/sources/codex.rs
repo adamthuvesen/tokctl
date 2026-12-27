@@ -11,6 +11,8 @@ pub struct CodexCtx {
     pub project_path: Option<String>,
     pub current_model: Option<String>,
     previous_total: Option<TokenUsage>,
+    /// The file opened with a forked session's own metadata.
+    is_fork: bool,
 }
 
 #[derive(Debug)]
@@ -41,6 +43,8 @@ struct CodexRow<'a> {
 struct SessionMetaPayload<'a> {
     #[serde(default, borrow)]
     id: Option<Cow<'a, str>>,
+    #[serde(default, borrow)]
+    forked_from_id: Option<Cow<'a, str>>,
     #[serde(default, borrow)]
     cwd: Option<Cow<'a, str>>,
 }
@@ -120,8 +124,13 @@ pub fn parse_codex_line(line: &str, ctx: &mut CodexCtx) -> Option<CodexParsed> {
                     return None;
                 }
                 if ctx.session_id.as_deref() != Some(id.as_ref()) {
+                    // A fork's file replays its parent's metadata as inherited history.
+                    if ctx.is_fork {
+                        return Some(CodexParsed::Skipped);
+                    }
                     *ctx = CodexCtx {
                         session_id: Some(id.into_owned()),
+                        is_fork: payload.forked_from_id.is_some(),
                         ..Default::default()
                     };
                 }
@@ -365,6 +374,19 @@ mod tests {
             emitted(&counter((20, 0, 2), (20, 0, 2)), &mut ctx).total_tokens(),
             Some(22)
         );
+    }
+
+    #[test]
+    fn forked_session_keeps_its_own_identity_over_inherited_history() {
+        let fork = r#"{"type":"session_meta","payload":{"id":"child","forked_from_id":"sess-x","cwd":"/Users/dev/child"}}"#;
+        let mut ctx = CodexCtx::default();
+        for line in [fork, SESS_META, TURN_CTX] {
+            assert!(parse_codex_line(line, &mut ctx).is_some());
+        }
+        let event = emitted(&counter((100, 20, 10), (100, 20, 10)), &mut ctx);
+        assert_eq!(event.session_id, "child");
+        assert_eq!(event.project_path.as_deref(), Some("/Users/dev/child"));
+        assert_eq!(event.model, "gpt-5.4");
     }
 
     #[test]

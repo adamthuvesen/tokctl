@@ -54,6 +54,7 @@ Tokens preserve provider measurement semantics. Codex cache reads and writes are
 Codex cumulative counters determine subsequent usage deltas. Unchanged counters emit no usage.
 The first notification retains its latest request, without importing an inherited cumulative total.
 Legacy records without cumulative counters retain latest-request behavior.
+A forked Codex file opens with its own metadata and then replays its parent's. Usage belongs to the fork and its folder.
 Counter decreases produce diagnostics and establish a new baseline. Invalid records cannot advance that baseline.
 Cursor explicit CSV costs remain authoritative. Unknown priced models retain zero cost with visible warnings.
 These reports are estimates, not billing records.

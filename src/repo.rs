@@ -105,6 +105,15 @@ pub fn resolve_path(project_path: &str) -> RepoIdentity {
         }
     }
 
+    if !Path::new(project_path).exists() {
+        let slug = encode_claude_segment(project_path);
+        if let Some(root) =
+            find_encoded_folder(Path::new("/"), &slug).and_then(|folder| nearest_git_root(&folder))
+        {
+            return identity_for_root(&root);
+        }
+    }
+
     // Nothing matched. Use the original input as the opaque display name.
     let fallback = fallback_display(project_path);
     RepoIdentity::no_repo(fallback)
@@ -179,6 +188,38 @@ fn decode_candidates(project_path: &str) -> Vec<PathBuf> {
     }
 
     vec![PathBuf::from(project_path)]
+}
+
+/// Claude's folder naming: every character other than an ASCII letter or digit becomes `-`.
+fn encode_claude_segment(name: &str) -> String {
+    name.chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect()
+}
+
+/// Find the existing folder below `dir` whose encoded path is `slug`. The encoding is lossy, so
+/// only the names on disk tell a separator from a literal `-`, `.`, `_`, or space.
+fn find_encoded_folder(dir: &Path, slug: &str) -> Option<PathBuf> {
+    let rest = slug.strip_prefix('-')?;
+    let mut matches: Vec<(PathBuf, usize)> = fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let name = encode_claude_segment(entry.file_name().to_str()?);
+            let after = rest.strip_prefix(name.as_str())?;
+            (after.is_empty() || after.starts_with('-')).then(|| (entry.path(), name.len()))
+        })
+        .collect();
+    matches.sort();
+    matches.into_iter().find_map(|(path, len)| {
+        if skips_filesystem(&path) || !path.is_dir() {
+            return None;
+        }
+        match &rest[len..] {
+            "" => Some(path),
+            after => find_encoded_folder(&path, after),
+        }
+    })
 }
 
 /// Rebuild an absolute path from dash-split parts, treating the final
@@ -481,6 +522,44 @@ mod tests {
         let canon = fs::canonicalize(&root).unwrap();
         assert_eq!(id.key.as_deref(), Some(canon.to_str().unwrap()));
         assert_eq!(id.display_name, "some-repo");
+    }
+
+    #[test]
+    fn claude_slug_resolves_below_folders_with_encoded_characters() {
+        let tmp = tempfile::tempdir().unwrap();
+        for folder in ["some-repo/sub", ".hidden/my-trees/a/repo", "dev/web_app.v2"] {
+            let cwd = tmp.path().join(folder);
+            fs::create_dir_all(&cwd).unwrap();
+            let root = if folder.ends_with("/sub") {
+                cwd.parent().unwrap()
+            } else {
+                &cwd
+            };
+            make_repo(root);
+
+            // Claude names the folder after the cwd; discovery turns each `-` into `/`.
+            let slug = encode_claude_segment(cwd.to_str().unwrap());
+            let id = resolve_path(&slug.replace('-', "/"));
+            let canon = fs::canonicalize(root).unwrap();
+            assert_eq!(id.key.as_deref(), canon.to_str(), "{folder}");
+        }
+    }
+
+    #[test]
+    fn existing_folder_is_not_matched_to_a_similar_repo() {
+        let tmp = tempfile::tempdir().unwrap();
+        make_repo(&tmp.path().join("some-app"));
+        let loose = tmp.path().join("some.app");
+        fs::create_dir_all(&loose).unwrap();
+        assert!(resolve_path(loose.to_str().unwrap()).key.is_none());
+    }
+
+    #[test]
+    fn removed_folder_does_not_resolve_to_its_parent_repo() {
+        let tmp = tempfile::tempdir().unwrap();
+        make_repo(&tmp.path().join("some-repo"));
+        let gone = tmp.path().join("some/repo/gone");
+        assert!(resolve_path(gone.to_str().unwrap()).key.is_none());
     }
 
     #[test]
