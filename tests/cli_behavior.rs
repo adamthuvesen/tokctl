@@ -288,6 +288,37 @@ fn submodule_usage_is_not_attributed_to_the_repo_tokctl_runs_in() {
 }
 
 #[test]
+fn a_forked_codex_session_reports_apart_from_its_parent() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path().join("codex");
+    fs::create_dir(&root).unwrap();
+    write_codex_session(&root, "parent.jsonl", workspace.path(), "parent");
+    let fork = serde_json::json!({
+        "timestamp": "2026-04-20T12:50:00Z",
+        "type": "session_meta",
+        "payload": { "id": "child", "forked_from_id": "parent", "cwd": workspace.path() }
+    });
+    let inherited = fs::read_to_string(root.join("parent.jsonl")).unwrap();
+    fs::write(root.join("child.jsonl"), format!("{fork}\n{inherited}")).unwrap();
+
+    let output = tokctl()
+        .args(["session", "--json", "--no-cache", "--source", "codex"])
+        .env("TOKCTL_CODEX_DIR", &root)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let rows: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let mut sessions: Vec<_> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["session_id"].as_str().unwrap())
+        .collect();
+    sessions.sort();
+    assert_eq!(sessions, ["child", "parent"]);
+}
+
+#[test]
 fn concurrent_processes_replace_changed_snapshots_once() {
     let workspace = tempfile::tempdir().unwrap();
     let claude = workspace.path().join("claude/project");
@@ -682,7 +713,7 @@ fn a_corrupt_cursor_credentials_file_leaves_the_other_sources_reporting() {
 }
 
 fn recent_claude_line(message_id: &str, model: &str, input: u64, output: u64) -> String {
-    let timestamp = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
+    let timestamp = chrono::Utc::now().to_rfc3339();
     format!(
         r#"{{"type":"assistant","timestamp":"{timestamp}","sessionId":"s-{message_id}","message":{{"id":"{message_id}","model":"{model}","usage":{{"input_tokens":{input},"output_tokens":{output},"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}}}}"#
     )
