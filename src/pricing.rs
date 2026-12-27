@@ -11,7 +11,9 @@ pub struct PriceEntry {
     pub cache_write: f64,
 }
 
-// USD per 1M tokens. Last verified 2026-11-12 for Claude 5 and GPT-6 models, 2026-04 for the rest.
+// USD per 1M tokens, standard speed. Last verified 2026-12-27 for Claude 5, GPT-6, GPT-5.6, and GPT-5.1 models,
+// 2026-04 for the rest. Sources: https://platform.claude.com/docs/en/about-claude/pricing and
+// https://developers.openai.com/api/docs/pricing (retired models: their page under /api/docs/models/).
 const PRICES: &[(&str, PriceEntry)] = &[
     // Anthropic
     (
@@ -33,6 +35,15 @@ const PRICES: &[(&str, PriceEntry)] = &[
         },
     ),
     (
+        "claude-opus-5-6",
+        PriceEntry {
+            input: 4.0,
+            output: 20.0,
+            cache_read: 0.2,
+            cache_write: 5.0,
+        },
+    ),
+    (
         "claude-opus-5-5",
         PriceEntry {
             input: 4.0,
@@ -48,6 +59,15 @@ const PRICES: &[(&str, PriceEntry)] = &[
             output: 25.0,
             cache_read: 0.5,
             cache_write: 6.25,
+        },
+    ),
+    (
+        "claude-sonnet-5-6",
+        PriceEntry {
+            input: 2.0,
+            output: 10.0,
+            cache_read: 0.1,
+            cache_write: 2.5,
         },
     ),
     (
@@ -68,7 +88,7 @@ const PRICES: &[(&str, PriceEntry)] = &[
             cache_write: 2.5,
         },
     ),
-    // Rate for prompts up to LONG_PROMPT_TOKENS; longer prompts use LONG_PROMPT_PRICES.
+    // Rate for prompts up to 100K tokens; longer prompts use HAIKU_LONG_PROMPT.
     (
         "claude-haiku-5-5",
         PriceEntry {
@@ -224,8 +244,26 @@ const PRICES: &[(&str, PriceEntry)] = &[
             cache_write: 0.0,
         },
     ),
-    // Short-context rates, for up to 272K input tokens. A longer prompt costs more, which this table does not model.
-    // GPT-6: cache_write uses OpenAI's 30-minute cache-write tier.
+    // Rates for prompts up to 272K tokens; longer prompts use OPENAI_LONG_PROMPT.
+    // GPT-6 and GPT-5.6: cache_write uses OpenAI's 30-minute cache-write tier.
+    (
+        "gpt-6.3-astra",
+        PriceEntry {
+            input: 8.0,
+            output: 40.0,
+            cache_read: 0.4,
+            cache_write: 10.0,
+        },
+    ),
+    (
+        "gpt-6.2-astra",
+        PriceEntry {
+            input: 8.0,
+            output: 40.0,
+            cache_read: 0.4,
+            cache_write: 10.0,
+        },
+    ),
     (
         "gpt-6-astra",
         PriceEntry {
@@ -233,6 +271,15 @@ const PRICES: &[(&str, PriceEntry)] = &[
             output: 50.0,
             cache_read: 1.0,
             cache_write: 12.5,
+        },
+    ),
+    (
+        "gpt-6.2-sol",
+        PriceEntry {
+            input: 2.0,
+            output: 10.0,
+            cache_read: 0.1,
+            cache_write: 2.5,
         },
     ),
     (
@@ -271,6 +318,43 @@ const PRICES: &[(&str, PriceEntry)] = &[
             cache_write: 0.125,
         },
     ),
+    // OpenAI routes the bare `gpt-5.6` alias to GPT-5.6 Sol.
+    (
+        "gpt-5.6",
+        PriceEntry {
+            input: 5.0,
+            output: 30.0,
+            cache_read: 0.5,
+            cache_write: 6.25,
+        },
+    ),
+    (
+        "gpt-5.6-sol",
+        PriceEntry {
+            input: 5.0,
+            output: 30.0,
+            cache_read: 0.5,
+            cache_write: 6.25,
+        },
+    ),
+    (
+        "gpt-5.6-terra",
+        PriceEntry {
+            input: 2.0,
+            output: 12.0,
+            cache_read: 0.2,
+            cache_write: 2.5,
+        },
+    ),
+    (
+        "gpt-5.6-luna",
+        PriceEntry {
+            input: 0.2,
+            output: 1.2,
+            cache_read: 0.02,
+            cache_write: 0.25,
+        },
+    ),
     (
         "gpt-5",
         PriceEntry {
@@ -301,18 +385,27 @@ const PRICES: &[(&str, PriceEntry)] = &[
     (
         "gpt-5.1",
         PriceEntry {
-            input: 1.75,
-            output: 14.0,
-            cache_read: 0.175,
+            input: 1.25,
+            output: 10.0,
+            cache_read: 0.125,
+            cache_write: 0.0,
+        },
+    ),
+    (
+        "gpt-5.1-codex",
+        PriceEntry {
+            input: 1.25,
+            output: 10.0,
+            cache_read: 0.125,
             cache_write: 0.0,
         },
     ),
     (
         "gpt-5.1-codex-max",
         PriceEntry {
-            input: 1.75,
-            output: 14.0,
-            cache_read: 0.175,
+            input: 1.25,
+            output: 10.0,
+            cache_read: 0.125,
             cache_write: 0.0,
         },
     ),
@@ -444,19 +537,42 @@ const PRICES: &[(&str, PriceEntry)] = &[
     ),
 ];
 
-/// A prompt (input + cache read + cache write tokens of one event) longer than this
-/// bills the whole event at the model's `LONG_PROMPT_PRICES` rate.
-const LONG_PROMPT_TOKENS: u64 = 100_000;
+/// Higher rates for a request whose prompt (input + cache read + cache write tokens) is longer
+/// than `over_tokens`. They apply to the whole request.
+#[derive(Debug, Clone, Copy)]
+struct LongPrompt {
+    over_tokens: u64,
+    /// Applies to input, cache reads, and cache writes.
+    prompt_factor: f64,
+    output_factor: f64,
+}
 
-const LONG_PROMPT_PRICES: &[(&str, PriceEntry)] = &[(
-    "claude-haiku-5-5",
-    PriceEntry {
-        input: 0.5,
-        output: 2.5,
-        cache_read: 0.05,
-        cache_write: 0.625,
-    },
-)];
+const HAIKU_LONG_PROMPT: LongPrompt = LongPrompt {
+    over_tokens: 100_000,
+    prompt_factor: 5.0,
+    output_factor: 5.0,
+};
+
+const OPENAI_LONG_PROMPT: LongPrompt = LongPrompt {
+    over_tokens: 272_000,
+    prompt_factor: 2.0,
+    output_factor: 1.5,
+};
+
+/// Models with a "Long" price on the providers' pages. Others charge one rate at any length.
+fn long_prompt(model: &str) -> Option<LongPrompt> {
+    match model {
+        "claude-haiku-5-5" => Some(HAIKU_LONG_PROMPT),
+        "gpt-6.3-astra" | "gpt-6.2-astra" | "gpt-6-astra" | "gpt-6.2-sol" | "gpt-6.1-sol"
+        | "gpt-6-sol" | "gpt-6.1-terra" | "gpt-6-luna" | "gpt-5.6" | "gpt-5.6-sol"
+        | "gpt-5.6-terra" | "gpt-5.6-luna" | "gpt-5.5" | "gpt-5.5-pro" | "gpt-5.4"
+        | "gpt-5.4-pro" => Some(OPENAI_LONG_PROMPT),
+        _ => None,
+    }
+}
+
+/// Anthropic charges twice the input rate for a 1-hour cache write, on every model.
+const CLAUDE_1H_WRITE_FACTOR: f64 = 2.0;
 
 /// Claude model IDs sometimes ship with a trailing `-YYYYMMDD` date suffix or a
 /// `[1m]` context suffix, in either order. Anthropic charges no long-context premium; strip both.
@@ -501,16 +617,20 @@ fn lookup(model: &str) -> Option<&'static PriceEntry> {
     price_table().get(key).copied()
 }
 
-fn rate_for(model: &str, event: &UsageEvent) -> Option<&'static PriceEntry> {
-    let standard = lookup(model)?;
-    let prompt_tokens = event.input_tokens + event.cache_read_tokens + event.cache_write_tokens;
-    if prompt_tokens > LONG_PROMPT_TOKENS {
-        let key = normalize_model_id(model);
-        if let Some((_, long)) = LONG_PROMPT_PRICES.iter().find(|(k, _)| *k == key) {
-            return Some(long);
-        }
+fn rate_for(event: &UsageEvent) -> Option<PriceEntry> {
+    let mut rate = *lookup(&event.model)?;
+    let prompt_tokens = event
+        .request_prompt_tokens
+        .unwrap_or(event.input_tokens + event.cache_read_tokens + event.cache_write_tokens);
+    if let Some(long) = long_prompt(normalize_model_id(&event.model))
+        .filter(|long| prompt_tokens > long.over_tokens)
+    {
+        rate.input *= long.prompt_factor;
+        rate.cache_read *= long.prompt_factor;
+        rate.cache_write *= long.prompt_factor;
+        rate.output *= long.output_factor;
     }
-    Some(standard)
+    Some(rate)
 }
 
 pub fn has_price(model: &str) -> bool {
@@ -524,7 +644,7 @@ pub fn cost_of(event: &UsageEvent, unknown: Option<&mut HashSet<String>>) -> f64
     if event.source == crate::types::Source::Cursor {
         return 0.0;
     }
-    let Some(p) = rate_for(&event.model, event) else {
+    let Some(p) = rate_for(event) else {
         if let Some(set) = unknown {
             set.insert(event.model.clone());
         }
@@ -534,7 +654,8 @@ pub fn cost_of(event: &UsageEvent, unknown: Option<&mut HashSet<String>>) -> f64
     (event.input_tokens as f64 * p.input) / M
         + (event.output_tokens as f64 * p.output) / M
         + (event.cache_read_tokens as f64 * p.cache_read) / M
-        + (event.cache_write_tokens as f64 * p.cache_write) / M
+        + ((event.cache_write_tokens - event.cache_write_1h_tokens) as f64 * p.cache_write) / M
+        + (event.cache_write_1h_tokens as f64 * p.input * CLAUDE_1H_WRITE_FACTOR) / M
 }
 
 /// Fingerprint the price catalog and the rules that interpret it.
@@ -570,6 +691,8 @@ mod tests {
             output_tokens: output,
             cache_read_tokens: cr,
             cache_write_tokens: cw,
+            cache_write_1h_tokens: 0,
+            request_prompt_tokens: None,
             explicit_cost_usd: None,
         }
     }
@@ -613,6 +736,29 @@ mod tests {
     }
 
     #[test]
+    fn current_models_use_their_published_rates() {
+        // Input + output + cache read + cache write, USD per MTok, for a short prompt.
+        for (model, usd) in [
+            ("claude-opus-5-6", 4.0 + 20.0 + 0.2 + 5.0),
+            ("claude-sonnet-5-6", 2.0 + 10.0 + 0.1 + 2.5),
+            ("gpt-6.3-astra", 8.0 + 40.0 + 0.4 + 10.0),
+            ("gpt-6.2-astra", 8.0 + 40.0 + 0.4 + 10.0),
+            ("gpt-6.2-sol", 2.0 + 10.0 + 0.1 + 2.5),
+            ("gpt-5.6", 5.0 + 30.0 + 0.5 + 6.25),
+            ("gpt-5.6-sol", 5.0 + 30.0 + 0.5 + 6.25),
+            ("gpt-5.6-terra", 2.0 + 12.0 + 0.2 + 2.5),
+            ("gpt-5.6-luna", 0.2 + 1.2 + 0.02 + 0.25),
+            ("gpt-5.1", 1.25 + 10.0 + 0.125),
+            ("gpt-5.1-codex", 1.25 + 10.0 + 0.125),
+            ("gpt-5.1-codex-max", 1.25 + 10.0 + 0.125),
+        ] {
+            let e = event(model, 10_000, 10_000, 10_000, 10_000);
+            let cost = cost_of(&e, None) * 100.0;
+            assert!((cost - usd).abs() < 1e-9, "{model}: {cost} != {usd}");
+        }
+    }
+
+    #[test]
     fn haiku_long_prompt_uses_higher_rate_for_whole_event() {
         // Prompt is 60k input + 40k cache read = 100k: not over the threshold.
         let at_limit = event("claude-haiku-5-5", 60_000, 1_000_000, 40_000, 0);
@@ -625,6 +771,42 @@ mod tests {
         // Cache writes count toward prompt length.
         let cache_write = event("claude-haiku-5-5", 0, 0, 0, 100_001);
         assert!((cost_of(&cache_write, None) - 100_001.0 * 0.625 / 1e6).abs() < 1e-9);
+    }
+
+    #[test]
+    fn openai_long_prompt_uses_higher_rate_for_whole_event() {
+        // Prompt is 72k input + 200k cache read = 272k: not over the threshold.
+        let at_limit = event("gpt-6.2-sol", 72_000, 1_000_000, 200_000, 0);
+        let standard = 0.072 * 2.0 + 10.0 + 0.2 * 0.1;
+        assert!((cost_of(&at_limit, None) - standard).abs() < 1e-9);
+        // One more token doubles prompt rates and adds half to the output rate.
+        let over = event("gpt-6.2-sol", 72_001, 1_000_000, 200_000, 0);
+        let long = 0.072_001 * 4.0 + 15.0 + 0.2 * 0.2;
+        assert!((cost_of(&over, None) - long).abs() < 1e-9);
+        // OpenAI lists no long rate for mini models.
+        let mini = event("gpt-5.4-mini", 300_000, 0, 0, 0);
+        assert!((cost_of(&mini, None) - 0.3 * 0.75).abs() < 1e-9);
+    }
+
+    #[test]
+    fn event_that_covers_several_requests_is_tiered_by_the_known_request() {
+        let mut e = event("gpt-6.2-sol", 400_000, 0, 0, 0);
+        e.request_prompt_tokens = Some(200_000);
+        assert!((cost_of(&e, None) - 0.4 * 2.0).abs() < 1e-9);
+        e.request_prompt_tokens = Some(300_000);
+        assert!((cost_of(&e, None) - 0.4 * 4.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn one_hour_cache_writes_cost_twice_the_input_rate() {
+        // 1M writes, 400k of them for one hour: 600k at $5 and 400k at $8 per MTok.
+        let mut opus = event("claude-opus-5-6", 0, 0, 0, 1_000_000);
+        opus.cache_write_1h_tokens = 400_000;
+        assert!((cost_of(&opus, None) - (0.6 * 5.0 + 0.4 * 8.0)).abs() < 1e-9);
+        // Haiku's long-prompt rate applies too: $1 per MTok.
+        let mut haiku = event("claude-haiku-5-5", 0, 0, 0, 1_000_000);
+        haiku.cache_write_1h_tokens = 1_000_000;
+        assert!((cost_of(&haiku, None) - 1.0).abs() < 1e-9);
     }
 
     #[test]

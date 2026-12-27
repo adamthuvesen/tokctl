@@ -1,4 +1,4 @@
-pub const SCHEMA_VERSION: i64 = 10;
+pub const SCHEMA_VERSION: i64 = 11;
 
 pub const DDL: &str = r#"
 CREATE TABLE IF NOT EXISTS meta (
@@ -39,7 +39,9 @@ CREATE TABLE IF NOT EXISTS events (
   cost_usd     REAL NOT NULL,
   explicit_cost_usd REAL,
   cost_provenance TEXT NOT NULL DEFAULT 'legacy',
-  message_id   TEXT
+  message_id   TEXT,
+  cache_write_1h INTEGER NOT NULL DEFAULT 0,
+  request_prompt INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS parser_provenance (

@@ -181,6 +181,12 @@ pub fn parse_codex_line(line: &str, ctx: &mut CodexCtx) -> Option<CodexParsed> {
                 last
             };
             let non_cached_input = usage.non_cached_input()?;
+            // Codex can add several requests to the total before it logs a row. The total's
+            // delta then differs from the last request, which alone decides the price tier.
+            let request_prompt_tokens = info
+                .last_token_usage
+                .map(|last| last.input_tokens)
+                .filter(|prompt| *prompt != usage.input_tokens);
             if usage.input_tokens == 0 && usage.output_tokens == 0 {
                 if let Some(total) = next_total {
                     ctx.previous_total = Some(total);
@@ -202,6 +208,8 @@ pub fn parse_codex_line(line: &str, ctx: &mut CodexCtx) -> Option<CodexParsed> {
                 output_tokens: usage.output_tokens,
                 cache_read_tokens: usage.cached_input_tokens,
                 cache_write_tokens: usage.cache_write_input_tokens,
+                cache_write_1h_tokens: 0,
+                request_prompt_tokens,
                 explicit_cost_usd: None,
             };
             event.validate().ok()?;
@@ -357,6 +365,30 @@ mod tests {
             emitted(&counter((20, 0, 2), (20, 0, 2)), &mut ctx).total_tokens(),
             Some(22)
         );
+    }
+
+    #[test]
+    fn request_prompt_is_kept_only_when_the_delta_covers_other_requests() {
+        let row = |last: u64, total: u64| {
+            format!(
+                r#"{{"timestamp":"2026-04-20T12:49:10Z","type":"event_msg","payload":{{"type":"token_count","info":{{"last_token_usage":{{"input_tokens":{last},"output_tokens":1}},"total_token_usage":{{"input_tokens":{total},"output_tokens":{total}}}}}}}}}"#
+            )
+        };
+        let mut ctx = CodexCtx {
+            session_id: Some("s".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            emitted(&row(100, 100), &mut ctx).request_prompt_tokens,
+            None
+        );
+        assert_eq!(
+            emitted(&row(150, 250), &mut ctx).request_prompt_tokens,
+            None
+        );
+        let merged = emitted(&row(200, 550), &mut ctx);
+        assert_eq!(merged.input_tokens, 300);
+        assert_eq!(merged.request_prompt_tokens, Some(200));
     }
 
     #[test]

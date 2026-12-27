@@ -41,6 +41,9 @@ pub struct EventRow {
     pub explicit_cost_usd: Option<f64>,
     pub cost_provenance: String,
     pub message_id: Option<String>,
+    /// See `UsageEvent::cache_write_1h_tokens` and `UsageEvent::request_prompt_tokens`.
+    pub cache_write_1h: u64,
+    pub request_prompt: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -168,8 +171,9 @@ pub fn insert_events(tx: &Transaction<'_>, rows: &[EventRow]) -> Result<usize> {
     let mut stmt = tx.prepare(
         r#"INSERT INTO events
              (file_path, source, ts, day, month, session_id, project_path, repo, model,
-              input, output, cache_read, cache_write, cost_usd, explicit_cost_usd, cost_provenance, message_id)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"#,
+              input, output, cache_read, cache_write, cost_usd, explicit_cost_usd, cost_provenance, message_id,
+              cache_write_1h, request_prompt)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)"#,
     )?;
     let mut n = 0usize;
     for r in rows {
@@ -207,6 +211,8 @@ pub fn insert_events(tx: &Transaction<'_>, rows: &[EventRow]) -> Result<usize> {
             r.explicit_cost_usd,
             r.cost_provenance,
             r.message_id,
+            r.cache_write_1h as i64,
+            r.request_prompt.map(|prompt| prompt as i64),
         ])?;
         n += 1;
     }
@@ -243,6 +249,8 @@ mod tests {
             explicit_cost_usd: None,
             cost_provenance: crate::pricing::signature(),
             message_id: None,
+            cache_write_1h: 0,
+            request_prompt: None,
         }
     }
 

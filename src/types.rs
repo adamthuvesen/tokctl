@@ -48,6 +48,11 @@ pub struct UsageEvent {
     pub output_tokens: u64,
     pub cache_read_tokens: u64,
     pub cache_write_tokens: u64,
+    /// The part of `cache_write_tokens` written to Claude's 1-hour cache.
+    pub cache_write_1h_tokens: u64,
+    /// Prompt size of the latest request when the event may cover several requests.
+    /// `None` means the event is one request, so its own tokens are the prompt.
+    pub request_prompt_tokens: Option<u64>,
     pub explicit_cost_usd: Option<f64>,
 }
 
@@ -66,6 +71,15 @@ impl UsageEvent {
         anyhow::ensure!(
             total <= i64::MAX as u64,
             "token total exceeds SQLite integer range"
+        );
+        anyhow::ensure!(
+            self.cache_write_1h_tokens <= self.cache_write_tokens,
+            "1-hour cache writes exceed all cache writes"
+        );
+        anyhow::ensure!(
+            self.request_prompt_tokens
+                .is_none_or(|prompt| prompt <= i64::MAX as u64),
+            "request prompt exceeds SQLite integer range"
         );
         if let Some(cost) = self.explicit_cost_usd {
             anyhow::ensure!(

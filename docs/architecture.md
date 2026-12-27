@@ -68,7 +68,7 @@ Cursor exports are the exception. Cursor sync overwrites one `usage.csv` with th
 Unsupported schemas fail without deleting the database. `--rebuild` clears cache data transactionally.
 
 Events retain original explicit costs and cost provenance. Parser, price, and calendar fingerprints derive from authoritative definitions.
-A rate change reprices estimated costs. Explicit provider costs stay unchanged.
+A rate change reprices estimated costs. Events keep the 1-hour part of Claude cache writes and, when a Codex row covers several requests, the last prompt size, so repricing picks the right tier without the log. Explicit provider costs stay unchanged.
 A calendar change updates date projections. Parser changes trigger full file replacement when sources are available.
 A replaced file keeps the recorded repository of any project folder that no longer exists, such as a removed worktree.
 Legacy rows without recoverable cost provenance remain marked stale until their source can be parsed.

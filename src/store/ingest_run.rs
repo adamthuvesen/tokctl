@@ -48,6 +48,8 @@ fn event_to_row(
         explicit_cost_usd: ev.explicit_cost_usd,
         cost_provenance: crate::pricing::provenance(ev),
         message_id,
+        cache_write_1h: ev.cache_write_1h_tokens,
+        request_prompt: ev.request_prompt_tokens,
     }
 }
 
@@ -416,6 +418,8 @@ mod tests {
             explicit_cost_usd: None,
             cost_provenance: "legacy".into(),
             message_id: None,
+            cache_write_1h: 0,
+            request_prompt: None,
         }
     }
 

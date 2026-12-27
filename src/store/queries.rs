@@ -969,6 +969,8 @@ mod tests {
                     explicit_cost_usd: None,
                     cost_provenance: "legacy".into(),
                     message_id: None,
+                    cache_write_1h: 0,
+                    request_prompt: None,
                 },
                 EventRow {
                     file_path: "/a.jsonl".into(),
@@ -988,6 +990,8 @@ mod tests {
                     explicit_cost_usd: None,
                     cost_provenance: "legacy".into(),
                     message_id: None,
+                    cache_write_1h: 0,
+                    request_prompt: None,
                 },
                 EventRow {
                     file_path: "/a.jsonl".into(),
@@ -1007,6 +1011,8 @@ mod tests {
                     explicit_cost_usd: None,
                     cost_provenance: "legacy".into(),
                     message_id: None,
+                    cache_write_1h: 0,
+                    request_prompt: None,
                 },
             ],
         )
