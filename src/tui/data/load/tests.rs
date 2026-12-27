@@ -241,6 +241,8 @@ fn cache_status_reports_event_count() {
             cost_usd: 0.0,
             cost_provenance: "source".into(),
             message_id: None,
+            cache_write_1h: 0,
+            request_prompt: None,
             explicit_cost_usd: Some(0.0),
         }],
     )
@@ -274,6 +276,8 @@ fn model_session_drill_uses_first_non_null_project_path() {
                 cost_usd: 0.1,
                 cost_provenance: "source".into(),
                 message_id: None,
+                cache_write_1h: 0,
+                request_prompt: None,
                 explicit_cost_usd: Some(0.1),
             },
             EventRow {
@@ -293,6 +297,8 @@ fn model_session_drill_uses_first_non_null_project_path() {
                 cost_usd: 0.1,
                 cost_provenance: "source".into(),
                 message_id: None,
+                cache_write_1h: 0,
+                request_prompt: None,
                 explicit_cost_usd: Some(0.1),
             },
             EventRow {
@@ -312,6 +318,8 @@ fn model_session_drill_uses_first_non_null_project_path() {
                 cost_usd: 0.1,
                 cost_provenance: "source".into(),
                 message_id: None,
+                cache_write_1h: 0,
+                request_prompt: None,
                 explicit_cost_usd: Some(0.1),
             },
         ],
@@ -443,6 +451,8 @@ fn mk_event(ts_ms: i64, day: &str, month: &str, src: Source, cost: f64) -> Event
         cost_usd: cost,
         cost_provenance: "source".into(),
         message_id: None,
+        cache_write_1h: 0,
+        request_prompt: None,
         explicit_cost_usd: Some(cost),
     }
 }

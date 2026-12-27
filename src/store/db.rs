@@ -114,6 +114,14 @@ fn migrate_provenance(conn: &mut Connection) -> Result<()> {
     if !columns.iter().any(|column| column == "message_id") {
         tx.execute_batch("ALTER TABLE events ADD COLUMN message_id TEXT;")?;
     }
+    if !columns.iter().any(|column| column == "cache_write_1h") {
+        tx.execute_batch(
+            "ALTER TABLE events ADD COLUMN cache_write_1h INTEGER NOT NULL DEFAULT 0;",
+        )?;
+    }
+    if !columns.iter().any(|column| column == "request_prompt") {
+        tx.execute_batch("ALTER TABLE events ADD COLUMN request_prompt INTEGER;")?;
+    }
     let file_columns = {
         let mut statement = tx.prepare("PRAGMA table_info(files)")?;
         let columns = statement
@@ -240,7 +248,7 @@ pub(in crate::store) fn reproject(
         return Ok(());
     }
     let rows = {
-        let mut statement = conn.prepare("SELECT id,source,ts,model,input,output,cache_read,cache_write,explicit_cost_usd,cost_provenance FROM events")?;
+        let mut statement = conn.prepare("SELECT id,source,ts,model,input,output,cache_read,cache_write,explicit_cost_usd,cost_provenance,cache_write_1h,request_prompt FROM events")?;
         let rows = statement
             .query_map([], |row| {
                 Ok((
@@ -254,6 +262,8 @@ pub(in crate::store) fn reproject(
                     row.get::<_, u64>(7)?,
                     row.get::<_, Option<f64>>(8)?,
                     row.get::<_, String>(9)?,
+                    row.get::<_, u64>(10)?,
+                    row.get::<_, Option<u64>>(11)?,
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -271,6 +281,8 @@ pub(in crate::store) fn reproject(
         cache_write,
         explicit_cost_usd,
         provenance,
+        cache_write_1h,
+        request_prompt,
     ) in rows
     {
         let timestamp = chrono::DateTime::from_timestamp_millis(ts)
@@ -291,6 +303,8 @@ pub(in crate::store) fn reproject(
                 output_tokens: output,
                 cache_read_tokens: cache_read,
                 cache_write_tokens: cache_write,
+                cache_write_1h_tokens: cache_write_1h,
+                request_prompt_tokens: request_prompt,
                 explicit_cost_usd,
             };
             event.validate()?;

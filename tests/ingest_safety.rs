@@ -149,6 +149,41 @@ fn schema_nine_cache_migrates_in_place_and_keeps_deleted_log_events() {
 }
 
 #[test]
+fn schema_ten_cache_learns_one_hour_cache_writes_from_available_logs() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = root(&workspace, "claude");
+    let line = |message: &str| {
+        format!(
+            r#"{{"type":"assistant","timestamp":"2026-04-22T12:00:00Z","sessionId":"same","message":{{"id":"{message}","model":"claude-opus-5-6","usage":{{"cache_creation_input_tokens":1000000,"cache_creation":{{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":1000000}}}}}}}}"#
+        )
+    };
+    let deleted = root.join("deleted.jsonl");
+    fs::write(root.join("kept.jsonl"), line("kept")).unwrap();
+    fs::write(&deleted, line("deleted")).unwrap();
+    let db = workspace.path().join("cache.db");
+    let mut store = Store::open(&db).unwrap();
+    run_ingest(&mut store, options(&root, Source::Claude)).unwrap();
+    drop(store);
+    let legacy = rusqlite::Connection::open(&db).unwrap();
+    legacy
+        .execute_batch("ALTER TABLE events DROP COLUMN cache_write_1h; ALTER TABLE events DROP COLUMN request_prompt; UPDATE parser_provenance SET signature='old'; UPDATE meta SET value='old' WHERE key='pricing_signature'; UPDATE meta SET value='10' WHERE key='schema_version';")
+        .unwrap();
+    drop(legacy);
+    fs::remove_file(&deleted).unwrap();
+
+    let mut store = Store::open(&db).unwrap();
+    run_ingest(&mut store, options(&root, Source::Claude)).unwrap();
+    let mut costs: Vec<f64> = event_rows(&store, QueryScope::default())
+        .unwrap()
+        .iter()
+        .map(|event| event.cost)
+        .collect();
+    costs.sort_by(f64::total_cmp);
+    // The deleted log's split is unknown, so it keeps the 5-minute rate.
+    assert_eq!(costs, vec![5.0, 8.0]);
+}
+
+#[test]
 fn append_reparses_claude_with_whole_file_message_deduplication() {
     let workspace = tempfile::tempdir().unwrap();
     let root = root(&workspace, "claude");

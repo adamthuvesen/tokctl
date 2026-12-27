@@ -49,6 +49,15 @@ struct ClaudeUsage {
     cache_read_input_tokens: u64,
     #[serde(default)]
     cache_creation_input_tokens: u64,
+    /// Split of `cache_creation_input_tokens` by cache lifetime. Older logs omit it.
+    #[serde(default)]
+    cache_creation: Option<ClaudeCacheCreation>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct ClaudeCacheCreation {
+    #[serde(default)]
+    ephemeral_1h_input_tokens: u64,
 }
 
 /// Parse a Claude JSONL line, returning the UsageEvent and optional message ID.
@@ -103,6 +112,11 @@ pub fn parse_claude_line_classified(line: &str, project_path: Option<&str>) -> C
             output_tokens: usage.output_tokens,
             cache_read_tokens: usage.cache_read_input_tokens,
             cache_write_tokens: usage.cache_creation_input_tokens,
+            cache_write_1h_tokens: usage
+                .cache_creation
+                .map_or(0, |split| split.ephemeral_1h_input_tokens)
+                .min(usage.cache_creation_input_tokens),
+            request_prompt_tokens: None,
             explicit_cost_usd: None,
         },
         message_id: message.id.map(str::to_owned),
@@ -123,6 +137,30 @@ mod tests {
     const ASSISTANT_LINE: &str = r#"{"type":"assistant","timestamp":"2026-04-18T09:00:05.000Z","sessionId":"sess-a","message":{"id":"m1","model":"claude-sonnet-4-6","role":"assistant","usage":{"input_tokens":100,"output_tokens":40,"cache_read_input_tokens":500,"cache_creation_input_tokens":200}}}"#;
     const USER_LINE: &str = r#"{"type":"user","timestamp":"2026-04-18T09:00:00.000Z","sessionId":"sess-a","message":{"role":"user","content":"hello"}}"#;
     const ZERO_LINE: &str = r#"{"type":"assistant","timestamp":"2026-04-18T09:00:05.000Z","sessionId":"sess-a","message":{"id":"m9","model":"claude-sonnet-4-6","role":"assistant","usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}"#;
+
+    #[test]
+    fn one_hour_cache_writes_are_a_part_of_all_cache_writes() {
+        let with_split = |split: &str| {
+            let line = ASSISTANT_LINE.replace(
+                r#""cache_creation_input_tokens":200"#,
+                &format!(r#""cache_creation_input_tokens":200,"cache_creation":{split}"#),
+            );
+            assert_ne!(line, ASSISTANT_LINE);
+            let event = parse_claude_line(&line, None).expect("should parse").event;
+            (event.cache_write_tokens, event.cache_write_1h_tokens)
+        };
+        assert_eq!(
+            with_split(r#"{"ephemeral_5m_input_tokens":50,"ephemeral_1h_input_tokens":150}"#),
+            (200, 150)
+        );
+        assert_eq!(with_split("null"), (200, 0));
+        assert_eq!(
+            with_split(r#"{"ephemeral_1h_input_tokens":999}"#),
+            (200, 200)
+        );
+        let plain = parse_claude_line(ASSISTANT_LINE, None).unwrap().event;
+        assert_eq!(plain.cache_write_1h_tokens, 0);
+    }
 
     #[test]
     fn parses_assistant_line() {
