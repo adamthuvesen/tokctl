@@ -266,6 +266,34 @@ fn exact_repo_and_literal_prefix_model_session_and_time_scopes_compose() {
 }
 
 #[test]
+fn rereading_a_log_keeps_the_repo_of_a_deleted_folder() {
+    let workspace = tempfile::tempdir().unwrap();
+    let logs = root(&workspace, "codex");
+    let repo = root(&workspace, "app");
+    fs::create_dir(repo.join(".git")).unwrap();
+    let log = codex(4).replace(
+        r#""id":"same""#,
+        &format!(r#""id":"same","cwd":"{}""#, repo.display()),
+    );
+    fs::write(logs.join("before.jsonl"), &log).unwrap();
+    let mut store = Store::ephemeral().unwrap();
+    run_ingest(&mut store, options(&logs, Source::Codex)).unwrap();
+
+    fs::remove_dir_all(&repo).unwrap();
+    fs::write(logs.join("before.jsonl"), log.clone() + "\n").unwrap();
+    fs::write(logs.join("after.jsonl"), &log).unwrap();
+    let stats = run_ingest(&mut store, options(&logs, Source::Codex)).unwrap();
+
+    assert_eq!(stats.files_full_parsed, 2);
+    assert_eq!(stats.events_no_repo, 0);
+    let scope = QueryScope {
+        repo: Some(RepoFilterSpec::KeyExact(repo.display().to_string())),
+        ..Default::default()
+    };
+    assert_eq!(event_rows(&store, scope).unwrap().len(), 2);
+}
+
+#[test]
 fn malformed_only_file_diagnostics_persist_and_obey_root_scope() {
     let workspace = tempfile::tempdir().unwrap();
     let root = root(&workspace, "claude");

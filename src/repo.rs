@@ -110,6 +110,13 @@ pub fn resolve_path(project_path: &str) -> RepoIdentity {
     RepoIdentity::no_repo(fallback)
 }
 
+/// Whether a `project_path` points at a folder that is gone. Folders this
+/// module never touches count as present.
+pub fn is_missing_folder(project_path: &str) -> bool {
+    let path = Path::new(project_path);
+    !skips_filesystem(path) && !path.exists()
+}
+
 // macOS TCC guards these folders: any syscall on them can block on a
 // permission prompt and stall ingest, so repo resolution never touches them.
 fn skips_filesystem(path: &Path) -> bool {
@@ -232,18 +239,27 @@ fn nearest_git_root(start: &Path) -> Option<PathBuf> {
     }
 }
 
-/// If `.git` is a worktree pointer (`gitdir: <path>/.git/worktrees/<name>`),
-/// return the canonical path of the main working tree. Otherwise `None`.
-fn main_repo_from_worktree_pointer(git_file: &Path) -> Option<PathBuf> {
+/// Read the git directory a `.git` pointer file names. Relative pointers are
+/// relative to the folder holding the file, not to the current directory.
+fn gitdir_from_pointer(git_file: &Path) -> Option<PathBuf> {
     let contents = fs::read_to_string(git_file).ok()?;
     let gitdir = contents
         .lines()
         .find_map(|l| l.strip_prefix("gitdir:"))
         .map(|s| s.trim())?;
-    // A linked worktree's gitdir looks like `<main>/.git/worktrees/<name>`.
-    // Walk up three parents to recover `<main>`.
-    let gitdir_path = Path::new(gitdir);
-    let main = gitdir_path.parent()?.parent()?.parent()?;
+    Some(git_file.parent()?.join(gitdir))
+}
+
+/// If `.git` is a worktree pointer (`gitdir: <path>/.git/worktrees/<name>`),
+/// return the canonical path of the main working tree. Otherwise `None`, so
+/// submodules (`<path>/.git/modules/<name>`) stay their own repo.
+fn main_repo_from_worktree_pointer(git_file: &Path) -> Option<PathBuf> {
+    let gitdir = gitdir_from_pointer(git_file)?;
+    let worktrees = gitdir.parent()?;
+    if !worktrees.ends_with(".git/worktrees") {
+        return None;
+    }
+    let main = worktrees.parent()?.parent()?;
     if skips_filesystem(main) {
         return None;
     }
@@ -278,17 +294,7 @@ fn read_origin_url(root: &Path) -> Option<String> {
     let git_path = root.join(".git");
     let config_path = if git_path.is_file() {
         // Worktree / submodule: `.git` is a pointer file with `gitdir: <path>`.
-        let contents = fs::read_to_string(&git_path).ok()?;
-        let line = contents
-            .lines()
-            .find_map(|l| l.strip_prefix("gitdir:"))
-            .map(|s| s.trim())?;
-        let gitdir = if Path::new(line).is_absolute() {
-            PathBuf::from(line)
-        } else {
-            root.join(line)
-        };
-        gitdir.join("config")
+        gitdir_from_pointer(&git_path)?.join("config")
     } else {
         git_path.join("config")
     };
@@ -502,6 +508,26 @@ mod tests {
         let canon_main = fs::canonicalize(&main).unwrap();
         assert_eq!(id.key.as_deref(), Some(canon_main.to_str().unwrap()));
         assert_eq!(id.display_name, "my-project");
+    }
+
+    #[test]
+    fn relative_worktree_pointer_resolves_to_main_repo() {
+        // git's `worktree.useRelativePaths` writes the pointer relative to the
+        // folder that holds the `.git` file.
+        let tmp = tempfile::tempdir().unwrap();
+        let main = tmp.path().join("my-project");
+        fs::create_dir_all(main.join(".git/worktrees/wt1")).unwrap();
+        let wt = tmp.path().join("worktrees/wt1");
+        fs::create_dir_all(&wt).unwrap();
+        fs::write(
+            wt.join(".git"),
+            "gitdir: ../../my-project/.git/worktrees/wt1\n",
+        )
+        .unwrap();
+
+        let id = resolve_path(wt.to_str().unwrap());
+        let canon_main = fs::canonicalize(&main).unwrap();
+        assert_eq!(id.key.as_deref(), Some(canon_main.to_str().unwrap()));
     }
 
     #[test]

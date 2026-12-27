@@ -70,6 +70,7 @@ Unsupported schemas fail without deleting the database. `--rebuild` clears cache
 Events retain original explicit costs and cost provenance. Parser, price, and calendar fingerprints derive from authoritative definitions.
 A rate change reprices estimated costs. Explicit provider costs stay unchanged.
 A calendar change updates date projections. Parser changes trigger full file replacement when sources are available.
+A replaced file keeps the recorded repository of any project folder that no longer exists, such as a removed worktree.
 Legacy rows without recoverable cost provenance remain marked stale until their source can be parsed.
 
 A read snapshot pins multi-query results. Writable snapshots coordinate with ingestion and refresh projections before reading.
@@ -80,7 +81,7 @@ Current input failures are run-level diagnostics because some failures have no u
 
 Public reports share `QueryScope`: source, source roots, repository, model, source-qualified session, and timestamp bounds.
 `tokctl models` (`src/models.rs`) reports one rolling `TimeWindow` through this scope, and the TUI reuses its aggregation. A model with no price shows as unpriced, not as zero cost. `--by family` is a display grouping only.
-Repository identity matches exactly. User path prefixes are literal, including `%` and `_`.
+Repository identity matches exactly. User path prefixes are literal, including `%` and `_`. A path that is a known repository selects only that repository, not siblings that share the prefix.
 Time ranges are half-open internally. CLI `--until YYYY-MM-DD` remains inclusive of that local date.
 Weeks use ISO week years. Calendar rules handle daylight-saving transitions and skipped midnight.
 A skipped whole local date produces an explicit error.

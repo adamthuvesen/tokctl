@@ -3,7 +3,7 @@ use crate::discovery::{discover_claude, discover_codex, discover_cursor, Discove
 use crate::ingest::file_range::{parse_discovered_file, ParseResult};
 use crate::ingest::plan::{plan_ingest, IngestPlan, PlanInput};
 use crate::pricing::cost_of;
-use crate::repo::Resolver;
+use crate::repo::{is_missing_folder, Resolver};
 use crate::store::writes::{
     delete_file_and_events, insert_events, load_file_manifest, mark_file_missing,
     upsert_file_manifest, upsert_repo, EventRow, FileManifestRow, RepoRow,
@@ -197,19 +197,34 @@ pub fn run_ingest(store: &mut crate::store::Store, opts: RunIngestOptions) -> Re
 /// Apply the repo resolver to a batch of event rows, returning the set of
 /// repo keys first seen in this batch along with the earliest timestamp per
 /// key. Mutates `rows` in place to stamp `repo`.
+///
+/// A folder that no longer exists, such as a removed worktree, keeps the repo
+/// the cache already recorded for it.
 fn stamp_repos(
+    conn: &Connection,
     rows: &mut [EventRow],
     resolver: &mut Resolver,
     first_seen: &mut HashMap<String, i64>,
     no_repo_count: &mut usize,
-) {
+) -> Result<()> {
+    let mut recorded: HashMap<String, Option<String>> = HashMap::new();
     for r in rows.iter_mut() {
         let Some(pp) = r.project_path.as_deref() else {
             *no_repo_count += 1;
             continue;
         };
-        let id = resolver.resolve(pp);
-        match id.key {
+        let key = match resolver.resolve(pp).key {
+            None if is_missing_folder(pp) => match recorded.get(pp) {
+                Some(known) => known.clone(),
+                None => {
+                    let known = recorded_repo(conn, pp)?;
+                    recorded.insert(pp.to_owned(), known.clone());
+                    known
+                }
+            },
+            key => key,
+        };
+        match key {
             Some(key) => {
                 first_seen
                     .entry(key.clone())
@@ -226,6 +241,16 @@ fn stamp_repos(
             }
         }
     }
+    Ok(())
+}
+
+fn recorded_repo(conn: &Connection, project_path: &str) -> Result<Option<String>> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT repo FROM events WHERE project_path=?1 AND repo IS NOT NULL ORDER BY ts DESC LIMIT 1",
+        )?
+        .query_row([project_path], |row| row.get(0))
+        .optional()?)
 }
 
 fn execute_plan(
@@ -293,11 +318,12 @@ fn execute_plan(
             }
             let mut first_seen = HashMap::new();
             stamp_repos(
+                conn,
                 &mut parsed.rows,
                 &mut resolver,
                 &mut first_seen,
                 &mut stats.events_no_repo,
-            );
+            )?;
             let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             delete_file_and_events(&tx, &path)?;
             stats.events_inserted += insert_events(&tx, &parsed.rows)?;

@@ -1,6 +1,7 @@
 use crate::types::{Source, UsageEvent};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
+use std::borrow::Cow;
 
 /// Per-file parser state. `session_meta` and `turn_context` rows populate this
 /// context; `token_count` rows read from it to emit events.
@@ -38,16 +39,16 @@ struct CodexRow<'a> {
 
 #[derive(Debug, Deserialize, Default)]
 struct SessionMetaPayload<'a> {
-    #[serde(default)]
-    id: Option<&'a str>,
-    #[serde(default)]
-    cwd: Option<&'a str>,
+    #[serde(default, borrow)]
+    id: Option<Cow<'a, str>>,
+    #[serde(default, borrow)]
+    cwd: Option<Cow<'a, str>>,
 }
 
 #[derive(Debug, Deserialize, Default)]
 struct TurnContextPayload<'a> {
-    #[serde(default)]
-    model: Option<&'a str>,
+    #[serde(default, borrow)]
+    model: Option<Cow<'a, str>>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -118,22 +119,22 @@ pub fn parse_codex_line(line: &str, ctx: &mut CodexCtx) -> Option<CodexParsed> {
                 if id.is_empty() {
                     return None;
                 }
-                if ctx.session_id.as_deref() != Some(id) {
+                if ctx.session_id.as_deref() != Some(id.as_ref()) {
                     *ctx = CodexCtx {
-                        session_id: Some(id.to_owned()),
+                        session_id: Some(id.into_owned()),
                         ..Default::default()
                     };
                 }
             }
             if let Some(cwd) = payload.cwd {
-                ctx.project_path = Some(cwd.to_owned());
+                ctx.project_path = Some(cwd.into_owned());
             }
             Some(CodexParsed::ContextUpdated)
         }
         "turn_context" => {
             let payload: TurnContextPayload = serde_json::from_str(payload_raw.get()).ok()?;
             if let Some(m) = payload.model {
-                ctx.current_model = Some(m.to_owned());
+                ctx.current_model = Some(m.into_owned());
             }
             Some(CodexParsed::ContextUpdated)
         }
@@ -373,6 +374,25 @@ mod tests {
             (50, 20, 30, 10)
         );
         assert_eq!(event.total_tokens(), Some(110));
+    }
+
+    #[test]
+    fn json_escapes_in_context_strings_are_decoded() {
+        let mut ctx = CodexCtx::default();
+        let meta = r#"{"type":"session_meta","payload":{"id":"sess\u002dx","cwd":"C:\\Users\\dev\\repo"}}"#;
+        let turn = r#"{"type":"turn_context","payload":{"model":"vendor\/model"}}"#;
+        assert!(matches!(
+            parse_codex_line(meta, &mut ctx),
+            Some(CodexParsed::ContextUpdated)
+        ));
+        assert!(matches!(
+            parse_codex_line(turn, &mut ctx),
+            Some(CodexParsed::ContextUpdated)
+        ));
+        let event = emitted(TOKEN_COUNT, &mut ctx);
+        assert_eq!(event.session_id, "sess-x");
+        assert_eq!(event.project_path.as_deref(), Some(r"C:\Users\dev\repo"));
+        assert_eq!(event.model, "vendor/model");
     }
 
     #[test]

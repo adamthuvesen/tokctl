@@ -580,7 +580,17 @@ pub fn resolve_repo_filter_scoped(
         return Ok(RepoFilterSpec::NoRepo);
     }
     if name.starts_with('/') {
-        return Ok(RepoFilterSpec::KeyPrefix(name.to_owned()));
+        // A repo's full path means that repo, not siblings such as `<path>-old`.
+        let key = name.trim_end_matches('/');
+        let is_repo: bool = store
+            .connection()
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM repos WHERE key=?)")?
+            .query_row([key], |row| row.get(0))?;
+        return Ok(if is_repo {
+            RepoFilterSpec::KeyExact(key.to_owned())
+        } else {
+            RepoFilterSpec::KeyPrefix(name.to_owned())
+        });
     }
     let (clause, mut parameters) = scope_clause(scope);
     parameters.push(Value::Text(name.into()));
@@ -1025,9 +1035,21 @@ mod tests {
         let mut conn = fresh_conn();
         seed(&mut conn);
         assert!(matches!(
-            resolve_repo_filter_scoped(&conn, "/u/dev/alpha", &QueryScope::default()).unwrap(),
+            resolve_repo_filter_scoped(&conn, "/u/dev/al", &QueryScope::default()).unwrap(),
             RepoFilterSpec::KeyPrefix(_)
         ));
+    }
+
+    #[test]
+    fn resolve_repo_filter_full_path_selects_only_that_repo() {
+        let mut conn = fresh_conn();
+        seed(&mut conn);
+        for path in ["/u/dev/alpha", "/u/dev/alpha/"] {
+            assert_eq!(
+                resolve_repo_filter_scoped(&conn, path, &QueryScope::default()).unwrap(),
+                RepoFilterSpec::KeyExact("/u/dev/alpha".into())
+            );
+        }
     }
 
     #[test]

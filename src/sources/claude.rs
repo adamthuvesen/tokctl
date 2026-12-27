@@ -1,6 +1,7 @@
 use crate::types::{Source, UsageEvent};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
+use std::borrow::Cow;
 
 pub struct ClaudeParsed {
     pub event: UsageEvent,
@@ -21,8 +22,8 @@ pub enum ClaudeParseResult {
 struct ClaudeLine<'a> {
     #[serde(rename = "type", default)]
     kind: &'a str,
-    #[serde(rename = "sessionId", default)]
-    session_id: Option<&'a str>,
+    #[serde(rename = "sessionId", default, borrow)]
+    session_id: Option<Cow<'a, str>>,
     #[serde(default)]
     timestamp: Option<&'a str>,
     #[serde(default, borrow)]
@@ -31,10 +32,10 @@ struct ClaudeLine<'a> {
 
 #[derive(Debug, Deserialize)]
 struct ClaudeMessage<'a> {
-    #[serde(default)]
-    id: Option<&'a str>,
-    #[serde(default)]
-    model: Option<&'a str>,
+    #[serde(default, borrow)]
+    id: Option<Cow<'a, str>>,
+    #[serde(default, borrow)]
+    model: Option<Cow<'a, str>>,
     #[serde(default)]
     usage: Option<ClaudeUsage>,
 }
@@ -96,16 +97,16 @@ pub fn parse_claude_line_classified(line: &str, project_path: Option<&str>) -> C
         event: UsageEvent {
             source: Source::Claude,
             timestamp,
-            session_id: session_id.to_owned(),
+            session_id: session_id.into_owned(),
             project_path: project_path.map(str::to_owned),
-            model: message.model.unwrap_or("unknown").to_owned(),
+            model: message.model.unwrap_or("unknown".into()).into_owned(),
             input_tokens: usage.input_tokens,
             output_tokens: usage.output_tokens,
             cache_read_tokens: usage.cache_read_input_tokens,
             cache_write_tokens: usage.cache_creation_input_tokens,
             explicit_cost_usd: None,
         },
-        message_id: message.id.map(str::to_owned),
+        message_id: message.id.map(Cow::into_owned),
     })
 }
 
@@ -123,6 +124,13 @@ mod tests {
     const ASSISTANT_LINE: &str = r#"{"type":"assistant","timestamp":"2026-04-18T09:00:05.000Z","sessionId":"sess-a","message":{"id":"m1","model":"claude-sonnet-4-6","role":"assistant","usage":{"input_tokens":100,"output_tokens":40,"cache_read_input_tokens":500,"cache_creation_input_tokens":200}}}"#;
     const USER_LINE: &str = r#"{"type":"user","timestamp":"2026-04-18T09:00:00.000Z","sessionId":"sess-a","message":{"role":"user","content":"hello"}}"#;
     const ZERO_LINE: &str = r#"{"type":"assistant","timestamp":"2026-04-18T09:00:05.000Z","sessionId":"sess-a","message":{"id":"m9","model":"claude-sonnet-4-6","role":"assistant","usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}"#;
+
+    #[test]
+    fn json_escapes_in_strings_are_decoded() {
+        let line = ASSISTANT_LINE.replace("claude-sonnet-4-6", r"vendor\/model");
+        let parsed = parse_claude_line(&line, None).expect("should parse");
+        assert_eq!(parsed.event.model, "vendor/model");
+    }
 
     #[test]
     fn parses_assistant_line() {
