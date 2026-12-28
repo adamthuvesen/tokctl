@@ -2,7 +2,7 @@ use crate::types::Source;
 use anyhow::Result;
 use rusqlite::{params, types::Type, Connection, Transaction};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 #[derive(Debug, Clone)]
@@ -145,6 +145,25 @@ pub fn mark_file_missing(tx: &Transaction<'_>, file_path: &str, now_ms: i64) -> 
         params![file_path, now_ms],
     )?;
     Ok(())
+}
+
+/// Cached paths that a new ingest can read again. A path that cannot be checked is not one.
+///
+/// Cursor exports always count, because sync downloads the full export again. So does every
+/// path in a demo cache, because its usage is synthetic.
+pub fn restorable_paths(tx: &Transaction<'_>) -> Result<Vec<String>> {
+    let mut stmt = tx.prepare(
+        "SELECT path, source='cursor' OR EXISTS(SELECT 1 FROM meta WHERE key='demo_marker') \
+         FROM (SELECT path, source FROM files UNION SELECT file_path, source FROM events)",
+    )?;
+    let cached = stmt
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<Vec<(String, bool)>>>()?;
+    Ok(cached
+        .into_iter()
+        .filter(|(path, disposable)| *disposable || Path::new(path).is_file())
+        .map(|(path, _)| path)
+        .collect())
 }
 
 pub fn delete_file_and_events(tx: &Transaction<'_>, file_path: &str) -> Result<()> {

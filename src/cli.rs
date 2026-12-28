@@ -135,7 +135,7 @@ struct CompareArgs {
     /// one or more comma-separated Cursor usage CSV roots
     #[arg(long = "cursor-dir")]
     cursor_dir: Option<String>,
-    /// delete the cache DB before running
+    /// read every log again; keeps cached usage whose log is no longer on disk
     #[arg(long)]
     rebuild: bool,
     /// bypass the cache for this invocation
@@ -177,7 +177,7 @@ struct ModelsArgs {
     /// one or more comma-separated Cursor usage CSV roots
     #[arg(long = "cursor-dir")]
     cursor_dir: Option<String>,
-    /// delete the cache DB before running
+    /// read every log again; keeps cached usage whose log is no longer on disk
     #[arg(long)]
     rebuild: bool,
     /// bypass the cache for this invocation
@@ -240,7 +240,7 @@ struct ReportArgs {
     /// one or more comma-separated Cursor usage CSV roots
     #[arg(long = "cursor-dir")]
     cursor_dir: Option<String>,
-    /// delete the cache DB before running
+    /// read every log again; keeps cached usage whose log is no longer on disk
     #[arg(long)]
     rebuild: bool,
     /// bypass the cache for this invocation
