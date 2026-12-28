@@ -22,7 +22,6 @@ import termios
 import time
 import tomllib
 from collections.abc import Callable
-from compression import zstd
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -225,6 +224,12 @@ def codex_session(cwd: Path) -> str:
     return "".join(json.dumps(line) + "\n" for line in lines)
 
 
+def zstd_frame(data: bytes) -> bytes:
+    """One uncompressed zstd block (at most 128 KiB). Only Python 3.14+ ships a zstd encoder."""
+    header = b"\x28\xb5\x2f\xfd\xa0" + struct.pack("<I", len(data))
+    return header + struct.pack("<I", len(data) << 3 | 1)[:3] + data
+
+
 def by_date(rows: list[dict[str, Any]]) -> dict[str, int]:
     return {row["date"]: row["totalTokens"] for row in rows}
 
@@ -278,7 +283,7 @@ def drive_codex_archive(run: Run) -> str:
 
     total("plain log")
     compressed = plain.with_suffix(".jsonl.zst")
-    compressed.write_bytes(zstd.compress(plain.read_bytes()))
+    compressed.write_bytes(zstd_frame(plain.read_bytes()))
     total("plain and compressed copies")
     plain.unlink()
     total("compressed log")
