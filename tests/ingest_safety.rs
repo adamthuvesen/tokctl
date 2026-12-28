@@ -110,6 +110,155 @@ fn deleted_logs_keep_their_events_and_a_reappearing_log_does_not_double_count() 
     }
 }
 
+const ROLLOUT: &str = "rollout-2026-04-22T12-00-00-00000000-0000-0000-0000-000000000001.jsonl";
+
+struct CodexHome {
+    workspace: tempfile::TempDir,
+    sessions: PathBuf,
+    archived: PathBuf,
+    store: Store,
+}
+
+impl CodexHome {
+    fn new() -> Self {
+        let workspace = tempfile::tempdir().unwrap();
+        let sessions = root(&workspace, "sessions");
+        fs::create_dir_all(sessions.join("2026/04/22")).unwrap();
+        Self {
+            sessions,
+            archived: root(&workspace, "archived_sessions"),
+            store: Store::ephemeral().unwrap(),
+            workspace,
+        }
+    }
+    fn plain(&self) -> PathBuf {
+        self.sessions.join("2026/04/22").join(ROLLOUT)
+    }
+    fn compressed(&self) -> PathBuf {
+        self.plain().with_extension("jsonl.zst")
+    }
+    fn ingest(&mut self) -> tokctl::types::IngestStats {
+        let roots = vec![self.archived.clone(), self.sessions.clone()];
+        self.ingest_roots(roots)
+    }
+    fn ingest_roots(&mut self, codex_roots: Vec<PathBuf>) -> tokctl::types::IngestStats {
+        let mut opts = options(&self.sessions, Source::Codex);
+        opts.codex_roots = codex_roots;
+        run_ingest(&mut self.store, opts).unwrap()
+    }
+    fn inputs(&self, roots: Option<Vec<PathBuf>>) -> Vec<u64> {
+        let scope = QueryScope {
+            roots,
+            ..Default::default()
+        };
+        let events = event_rows(&self.store, scope).unwrap();
+        events.iter().map(|event| event.input).collect()
+    }
+}
+
+fn zst(body: &str) -> Vec<u8> {
+    zstd::encode_all(body.as_bytes(), 3).unwrap()
+}
+
+#[test]
+fn a_codex_log_counts_once_while_it_is_compressed_archived_and_restored() {
+    let mut home = CodexHome::new();
+    let archived = home.archived.join(ROLLOUT);
+    let archived_zst = archived.with_extension("jsonl.zst");
+    fs::write(home.plain(), codex(3)).unwrap();
+    home.ingest();
+    assert_eq!(home.inputs(None), [3]);
+
+    // Codex publishes the compressed copy before it removes the plain one.
+    fs::write(home.compressed(), zst(&codex(3))).unwrap();
+    assert_eq!(home.ingest().files_skipped, 1);
+    assert_eq!(home.inputs(None), [3]);
+    fs::remove_file(home.plain()).unwrap();
+    assert_eq!(home.ingest().files_full_parsed, 1);
+    assert_eq!(home.inputs(None), [3]);
+
+    fs::rename(home.compressed(), &archived_zst).unwrap();
+    home.ingest();
+    assert_eq!(home.inputs(None), [3]);
+    assert_eq!(home.inputs(Some(vec![home.archived.clone()])), [3]);
+
+    // Continuing the session restores the plain file and appends to it.
+    fs::remove_file(&archived_zst).unwrap();
+    fs::write(home.plain(), codex(3) + &codex(4)).unwrap();
+    home.ingest();
+    assert_eq!(home.inputs(None), [3, 4]);
+    fs::rename(home.plain(), &archived).unwrap();
+    home.ingest();
+    assert_eq!(home.inputs(None), [3, 4]);
+    let stats = home.ingest();
+    assert_eq!((stats.files_scanned, stats.files_skipped), (1, 1));
+}
+
+#[test]
+fn a_broken_or_empty_compressed_log_keeps_the_cached_usage() {
+    let whole = zst(&codex(3));
+    let truncated = whole[..whole.len() - 6].to_vec();
+    for (body, errors) in [
+        (truncated, 1),
+        (b"not zstd".to_vec(), 1),
+        (zst("{malformed}"), 0),
+        (zst(""), 0),
+    ] {
+        let mut home = CodexHome::new();
+        fs::write(home.plain(), codex(3)).unwrap();
+        home.ingest();
+        fs::remove_file(home.plain()).unwrap();
+        fs::write(home.compressed(), body).unwrap();
+        assert_eq!(home.ingest().file_errors, errors);
+        assert_eq!(home.inputs(None), [3]);
+        fs::write(home.compressed(), &whole).unwrap();
+        assert_eq!(home.ingest().file_errors, 0);
+        assert_eq!(home.inputs(None), [3]);
+    }
+}
+
+#[test]
+fn codex_logs_that_only_share_a_plain_name_both_count() {
+    let mut home = CodexHome::new();
+    for (folder, tokens) in [(&home.sessions, 3), (&home.archived, 4)] {
+        fs::write(folder.join("session.jsonl"), codex(tokens)).unwrap();
+        fs::write(folder.join("other.jsonl.zst"), zst(&codex(tokens + 2))).unwrap();
+    }
+    home.ingest();
+    let mut inputs = home.inputs(None);
+    inputs.sort_unstable();
+    assert_eq!(inputs, [3, 4, 5, 6]);
+}
+
+#[test]
+fn a_codex_copy_is_replaced_only_under_the_selected_roots() {
+    let mut home = CodexHome::new();
+    let (sessions, archived) = (home.sessions.clone(), home.archived.clone());
+    fs::write(home.plain(), codex(3)).unwrap();
+    home.ingest_roots(vec![sessions.clone()]);
+    fs::write(archived.join(ROLLOUT), codex(3)).unwrap();
+    home.ingest_roots(vec![archived.clone()]);
+    assert_eq!(home.inputs(Some(vec![sessions.clone()])), [3]);
+    assert_eq!(home.inputs(Some(vec![archived.clone()])), [3]);
+
+    // Both cached copies are unchanged on disk, so nothing is parsed again.
+    let stats = home.ingest();
+    assert_eq!((stats.files_full_parsed, stats.files_purged), (0, 1));
+    assert_eq!(home.inputs(None), [3]);
+
+    // An unavailable root is still part of the report, so its copy is replaced too.
+    let mut home = CodexHome::new();
+    let archived = home.archived.clone();
+    fs::write(archived.join(ROLLOUT), codex(3)).unwrap();
+    home.ingest();
+    fs::rename(&archived, home.workspace.path().join("offline")).unwrap();
+    home.ingest();
+    assert_eq!(home.inputs(None), [3]);
+    fs::write(home.plain(), codex(3)).unwrap();
+    home.ingest();
+    assert_eq!(home.inputs(None), [3]);
+}
+
 #[test]
 fn deleted_cursor_exports_are_still_purged() {
     let workspace = tempfile::tempdir().unwrap();

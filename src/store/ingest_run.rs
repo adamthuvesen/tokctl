@@ -13,7 +13,7 @@ use anyhow::Result;
 use rayon::prelude::*;
 use rusqlite::{Connection, OptionalExtension};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub struct RunIngestOptions {
     pub claude_roots: Vec<PathBuf>,
@@ -164,6 +164,7 @@ pub fn run_ingest(store: &mut crate::store::Store, opts: RunIngestOptions) -> Re
     let mut plan = plan_ingest(PlanInput {
         manifest: &planned_manifest,
         discovery: &all,
+        codex_roots: &codex_roots,
     });
 
     let stale_paths: HashSet<_> = plan
@@ -255,6 +256,17 @@ fn recorded_repo(conn: &Connection, project_path: &str) -> Result<Option<String>
         .optional()?)
 }
 
+fn has_cached_events(conn: &Connection, path: &Path) -> Result<bool> {
+    Ok(conn
+        .query_row(
+            "SELECT n_events FROM files WHERE path=?1",
+            [path.to_string_lossy()],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()?
+        .is_some_and(|count| count > 0))
+}
+
 fn execute_plan(
     conn: &mut Connection,
     plan: IngestPlan,
@@ -286,6 +298,22 @@ fn execute_plan(
         stats.files_marked_missing += 1;
     }
 
+    for path in &plan.to_skip {
+        let Some(copies) = plan.superseded.get(path) else {
+            continue;
+        };
+        if !has_cached_events(conn, path)? {
+            continue;
+        }
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        for copy in copies {
+            delete_file_and_events(&tx, &copy.to_string_lossy())?;
+        }
+        tx.execute("INSERT INTO meta(key,value) VALUES('generation','1') ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1", [])?;
+        tx.commit()?;
+        stats.files_purged += copies.len();
+    }
+
     let mut resolver = Resolver::new();
     // Limit retained parse results to one worker-sized batch.
     let batch_size = rayon::current_num_threads().max(1);
@@ -307,12 +335,7 @@ fn execute_plan(
             let path = parsed.file.path.to_string_lossy().into_owned();
             if parsed.rows.is_empty()
                 && parsed.skipped_lines > 0
-                && conn
-                    .query_row("SELECT n_events FROM files WHERE path=?1", [&path], |row| {
-                        row.get::<_, i64>(0)
-                    })
-                    .optional()?
-                    .is_some_and(|count| count > 0)
+                && has_cached_events(conn, &parsed.file.path)?
             {
                 eprintln!("warning: parsing {}: replacement has malformed records and no valid events; preserving the previous snapshot", file.path.display());
                 stats.file_errors += 1;
@@ -328,6 +351,17 @@ fn execute_plan(
             )?;
             let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             delete_file_and_events(&tx, &path)?;
+            // An empty copy proves nothing about the cached one, so only usage replaces usage.
+            if let Some(copies) = plan
+                .superseded
+                .get(&parsed.file.path)
+                .filter(|_| !parsed.rows.is_empty())
+            {
+                for copy in copies {
+                    delete_file_and_events(&tx, &copy.to_string_lossy())?;
+                }
+                stats.files_purged += copies.len();
+            }
             stats.events_inserted += insert_events(&tx, &parsed.rows)?;
             upsert_file_manifest(
                 &tx,

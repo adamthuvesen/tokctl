@@ -137,7 +137,7 @@ tokctl daily --group-by repo
 
 # output
 tokctl daily --json
-tokctl daily --claude-dir /a,/b --codex-dir ~/.codex/sessions
+tokctl daily --claude-dir /a,/b --codex-dir ~/.codex/sessions,~/.codex/archived_sessions
 
 # cache
 tokctl daily --rebuild                    # transactionally clear cache, full re-ingest
@@ -156,7 +156,7 @@ Run `tokctl doctor` if anything looks off. It checks roots, discovered inputs, c
 | | Default | Override |
 | --- | --- | --- |
 | Claude projects | `~/.claude/projects/`, `~/.config/claude/projects/` | `--claude-dir` (csv), `TOKCTL_CLAUDE_DIR`, `CLAUDE_CONFIG_DIR` (each + `/projects`) |
-| Codex sessions | `~/.codex/sessions/` | `--codex-dir` (csv), `TOKCTL_CODEX_DIR`, `CODEX_HOME` (+ `/sessions`) |
+| Codex sessions | `~/.codex/sessions/`, `~/.codex/archived_sessions/` (`.jsonl` and `.jsonl.zst`) | `--codex-dir` (csv), `TOKCTL_CODEX_DIR`, `CODEX_HOME` (+ `/sessions` and `/archived_sessions`) |
 | Cursor CSV cache | `~/.config/tokctl/cursor-cache/`, `~/.config/tokscale/cursor-cache/` | `--cursor-dir` (csv), `TOKCTL_CURSOR_DIR` |
 | SQLite cache | `$XDG_DATA_HOME/tokctl/cache.db` or `~/.local/share/tokctl/cache.db` | `TOKCTL_CACHE_DIR` |
 

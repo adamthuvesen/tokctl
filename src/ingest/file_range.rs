@@ -60,6 +60,9 @@ fn read_snapshot<T>(
 pub fn parse_discovered_file(file: &crate::discovery::DiscoveredFile) -> Result<ParseResult> {
     read_snapshot(&file.path, Some(file), |reader| match file.source {
         crate::types::Source::Claude => parse_jsonl(reader, file.project.as_deref(), false),
+        crate::types::Source::Codex if crate::discovery::is_compressed_log(&file.path) => {
+            parse_jsonl(zstd::stream::read::Decoder::new(reader)?, None, true)
+        }
         crate::types::Source::Codex => parse_jsonl(reader, None, true),
         crate::types::Source::Cursor => {
             let (events, skipped_lines) = parse_cursor_reader(reader, &file.path)?;

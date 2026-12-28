@@ -22,6 +22,7 @@ import termios
 import time
 import tomllib
 from collections.abc import Callable
+from compression import zstd
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -263,6 +264,32 @@ def drive_report(run: Run, expected: dict[str, int] | None = None) -> str:
     return "daily, session, and models JSON match fixtures; a grown session file replaces, not double-counts"
 
 
+def drive_codex_archive(run: Run) -> str:
+    del run.env["TOKCTL_CODEX_DIR"]
+    name = "rollout-2026-04-20T12-49-04-00000000-0000-0000-0000-000000000001.jsonl"
+    day = run.home / ".codex/sessions/2026/04/20"
+    archive = run.home / ".codex/archived_sessions"
+    day.mkdir(parents=True)
+    plain = day / name
+    plain.write_text(codex_session(run.home / "repo"))
+
+    def total(what: str) -> None:
+        check(by_date(json.loads(run.tokctl("daily", "--json"))), {"2026-04-20": 260}, what)
+
+    total("plain log")
+    compressed = plain.with_suffix(".jsonl.zst")
+    compressed.write_bytes(zstd.compress(plain.read_bytes()))
+    total("plain and compressed copies")
+    plain.unlink()
+    total("compressed log")
+    archive.mkdir()
+    compressed.rename(archive / compressed.name)
+    total("archived compressed log")
+    uncached = json.loads(run.tokctl("daily", "--json", "--no-cache"))
+    check(by_date(uncached), {"2026-04-20": 260}, "archived compressed log without the cache")
+    return "a Codex log counts once as it is compressed and archived, with and without the cache"
+
+
 def drive_doctor(run: Run) -> str:
     report = json.loads(run.tokctl("doctor", "--json"))
     check((run.home / "cache").exists(), False, "doctor created a cache directory")
@@ -331,6 +358,12 @@ DRIVES = {
         ["src/**"],
         drive_report,
         30,
+    ),
+    "codex-archive": Drive(
+        "A Codex log counts once while it is compressed and moved to archived_sessions",
+        ["src/discovery.rs", "src/paths.rs", "src/ingest/**", "src/store/ingest_run.rs"],
+        drive_codex_archive,
+        20,
     ),
     "doctor": Drive(
         "doctor is read-only on an empty HOME and reports a healthy cache after ingest",

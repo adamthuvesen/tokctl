@@ -238,6 +238,56 @@ fn no_cache_repo_filter_rejects_ambiguous_display_names() {
     assert!(stderr.contains(right_repo.to_str().expect("utf8 right repo")));
 }
 
+#[test]
+fn default_codex_roots_include_compressed_and_archived_logs() {
+    for codex_home in [None, Some("elsewhere")] {
+        let home = tempfile::tempdir().unwrap();
+        let run = |args: &[&str]| {
+            let mut command = tokctl();
+            command
+                .args(args)
+                .env("HOME", home.path())
+                .env("TOKCTL_CACHE_DIR", home.path().join("cache"))
+                .env_remove("TOKCTL_CODEX_DIR");
+            if let Some(dir) = codex_home {
+                command.env("CODEX_HOME", home.path().join(dir));
+            }
+            let output = command.output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            (
+                String::from_utf8(output.stdout).unwrap(),
+                String::from_utf8(output.stderr).unwrap(),
+            )
+        };
+        let total = || {
+            let (stdout, stderr) = run(&["daily", "--source", "codex", "--json"]);
+            let rows: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+            (rows[0]["totalTokens"].as_u64().unwrap(), stderr)
+        };
+        let codex = home.path().join(codex_home.unwrap_or(".codex"));
+        let sessions = codex.join("sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        write_codex_session(&sessions, "live.jsonl", home.path(), "live");
+        // Codex creates the archive folder on first use, so its absence is not a warning.
+        assert_eq!(total(), (260, String::new()));
+        assert!(!run(&["doctor"]).0.contains("archived_sessions"));
+
+        let archived = codex.join("archived_sessions");
+        fs::create_dir(&archived).unwrap();
+        write_codex_session(&archived, "archived.jsonl", home.path(), "archived");
+        write_codex_session(&archived, "cold.jsonl", home.path(), "cold");
+        let cold = fs::read(archived.join("cold.jsonl")).unwrap();
+        fs::write(
+            archived.join("cold.jsonl.zst"),
+            zstd::encode_all(&cold[..], 3).unwrap(),
+        )
+        .unwrap();
+        fs::remove_file(archived.join("cold.jsonl")).unwrap();
+        assert_eq!(total(), (780, String::new()));
+        assert!(run(&["doctor"]).0.contains("discovered 3 codex input"));
+    }
+}
+
 fn repo_report_json(workspace: &std::path::Path, cwd: &std::path::Path, repo: &str) -> String {
     let output = tokctl()
         .args(["repo", repo, "--no-cache", "--json", "--codex-dir"])
