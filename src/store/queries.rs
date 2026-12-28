@@ -273,24 +273,12 @@ pub fn session_report(store: &Store, filter: QueryFilter) -> Result<Vec<Aggregat
     }
     let conn = store.connection();
     let sql = format!(
-        r#"WITH filtered AS (
-             SELECT e.*
-             FROM events e
-             WHERE 1=1 {scope}
-           )
-           SELECT
+        r#"SELECT
              e.session_id,
              e.source,
              MAX(r.display_name)  AS repo_display,
-             (
-               SELECT fp.project_path
-               FROM filtered fp
-               WHERE fp.source = e.source
-                 AND fp.session_id = e.session_id
-                 AND fp.project_path IS NOT NULL
-               ORDER BY fp.id ASC
-               LIMIT 1
-             ) AS project_path,
+             -- The path of the lowest id: the padded id sorts first, and events without a path are NULL.
+             substr(MIN(printf('%020d', e.id) || e.project_path), 21) AS project_path,
              MAX(e.ts) AS latest_ts,
              SUM(e.input)       AS input_tokens,
              SUM(e.output)      AS output_tokens,
@@ -298,8 +286,9 @@ pub fn session_report(store: &Store, filter: QueryFilter) -> Result<Vec<Aggregat
              SUM(e.cache_write) AS cache_write_tokens,
              SUM(e.input + e.output + e.cache_read + e.cache_write) AS total_tokens,
              SUM(e.cost_usd)    AS cost_usd
-           FROM filtered e
+           FROM events e
            LEFT JOIN repos r ON r.key = e.repo
+           WHERE 1=1 {scope}
            GROUP BY e.source, e.session_id
            ORDER BY latest_ts DESC"#,
         scope = scope_clause(&filter).0,
@@ -719,8 +708,9 @@ fn diagnostic_file_clause(scope: &QueryScope) -> (String, Vec<Value>) {
         || scope.session.is_some()
     {
         let (clause, values) = scope_clause(scope);
+        // A correlated EXISTS lets SQLite walk every event of the source once per file.
         file_clause.push_str(&format!(
-            " AND EXISTS(SELECT 1 FROM events e WHERE e.file_path=f.path {clause})"
+            " AND f.path IN (SELECT e.file_path FROM events e WHERE 1=1 {clause})"
         ));
         parameters.extend(values);
     }
@@ -855,6 +845,31 @@ mod tests {
     use super::*;
     use crate::store::writes::{insert_events, upsert_repo, EventRow, RepoRow};
     use crate::test_support::{event_row as evt, fresh_conn, seed_standard_events as seed};
+
+    #[test]
+    fn file_diagnostics_scan_scoped_events_once_instead_of_per_file() {
+        let conn = fresh_conn();
+        let (clause, parameters) = diagnostic_file_clause(&QueryScope {
+            source: Some(Source::Codex),
+            until_ms: Some(1),
+            ..Default::default()
+        });
+        let mut statement = conn
+            .prepare(&format!(
+                "EXPLAIN QUERY PLAN SELECT 1 FROM files f WHERE 1=1 {clause}"
+            ))
+            .unwrap();
+        let plan = statement
+            .query_map(params_from_iter(parameters), |row| row.get::<_, String>(3))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        let events = plan.iter().position(|step| step.starts_with("SEARCH e "));
+        let list = plan
+            .iter()
+            .position(|step| step.starts_with("LIST SUBQUERY"));
+        assert!(list.is_some() && list < events, "{plan:#?}");
+    }
 
     #[test]
     fn repo_report_orders_by_cost_desc() {
