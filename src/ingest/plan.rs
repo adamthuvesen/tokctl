@@ -1,4 +1,4 @@
-use crate::discovery::{DiscoveredFile, Discovery};
+use crate::discovery::{codex_log_key, DiscoveredFile, Discovery};
 use crate::store::FileManifestRow;
 use crate::types::Source;
 use std::collections::{HashMap, HashSet};
@@ -10,11 +10,15 @@ pub struct IngestPlan {
     pub to_full_parse: Vec<DiscoveredFile>,
     pub to_purge: Vec<PathBuf>,
     pub to_mark_missing: Vec<PathBuf>,
+    /// Cached copies of a Codex log, keyed by the copy now on disk that replaces them.
+    pub superseded: HashMap<PathBuf, Vec<PathBuf>>,
 }
 
 pub struct PlanInput<'a> {
     pub manifest: &'a HashMap<PathBuf, FileManifestRow>,
     pub discovery: &'a Discovery,
+    /// Selected Codex roots, including unavailable ones. Reports read all of them.
+    pub codex_roots: &'a [PathBuf],
 }
 
 pub fn plan_ingest(input: PlanInput<'_>) -> IngestPlan {
@@ -57,7 +61,37 @@ pub fn plan_ingest(input: PlanInput<'_>) -> IngestPlan {
         }
     }
 
+    plan.superseded = superseded_codex_logs(&input);
     plan
+}
+
+/// Codex compresses and archives logs after they were cached, which changes their path.
+/// Rows under roots this run does not read stay: they never share a report with the new copy.
+fn superseded_codex_logs(input: &PlanInput<'_>) -> HashMap<PathBuf, Vec<PathBuf>> {
+    let current: HashMap<PathBuf, &PathBuf> = input
+        .discovery
+        .files
+        .iter()
+        .filter(|file| file.source == Source::Codex)
+        .map(|file| (codex_log_key(&file.path), &file.path))
+        .collect();
+    let mut superseded: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
+    for (path, row) in input.manifest {
+        if row.source != Source::Codex
+            || !input.codex_roots.iter().any(|root| path.starts_with(root))
+        {
+            continue;
+        }
+        if let Some(&replacement) = current.get(&codex_log_key(path)) {
+            if replacement != path {
+                superseded
+                    .entry(replacement.clone())
+                    .or_default()
+                    .push(path.clone());
+            }
+        }
+    }
+    superseded
 }
 
 #[cfg(test)]
@@ -117,6 +151,7 @@ mod tests {
         let manifest = HashMap::new();
         let plan = plan_ingest(PlanInput {
             manifest: &manifest,
+            codex_roots: &[],
             discovery: &discovery,
         });
         assert_eq!(plan.to_full_parse.len(), 1);
@@ -135,6 +170,7 @@ mod tests {
         manifest.insert(PathBuf::from("/x.jsonl"), mk_row("/x.jsonl", 500, mt, 500));
         let plan = plan_ingest(PlanInput {
             manifest: &manifest,
+            codex_roots: &[],
             discovery: &discovery,
         });
         assert_eq!(plan.to_skip.len(), 1);
@@ -153,6 +189,7 @@ mod tests {
         manifest.insert(PathBuf::from("/x.jsonl"), mk_row("/x.jsonl", 500, mt, 500));
         let plan = plan_ingest(PlanInput {
             manifest: &manifest,
+            codex_roots: &[],
             discovery: &discovery,
         });
         assert_eq!(plan.to_full_parse.len(), 1);
@@ -170,6 +207,7 @@ mod tests {
         manifest.insert(PathBuf::from("/x.jsonl"), mk_row("/x.jsonl", 500, mt, 500));
         let plan = plan_ingest(PlanInput {
             manifest: &manifest,
+            codex_roots: &[],
             discovery: &discovery,
         });
         assert_eq!(plan.to_full_parse.len(), 1);
@@ -192,6 +230,7 @@ mod tests {
         );
         let plan = plan_ingest(PlanInput {
             manifest: &manifest,
+            codex_roots: &[],
             discovery: &discovery,
         });
         assert_eq!(plan.to_mark_missing, vec![PathBuf::from("/gone.jsonl")]);
@@ -203,6 +242,7 @@ mod tests {
             .missing_since = Some(5);
         let plan = plan_ingest(PlanInput {
             manifest: &manifest,
+            codex_roots: &[],
             discovery: &discovery,
         });
         assert!(plan.to_mark_missing.is_empty() && plan.to_purge.is_empty());
@@ -217,6 +257,7 @@ mod tests {
         manifest.insert(PathBuf::from("/usage.csv"), row);
         let plan = plan_ingest(PlanInput {
             manifest: &manifest,
+            codex_roots: &[],
             discovery: &discovery,
         });
         assert_eq!(plan.to_purge, vec![PathBuf::from("/usage.csv")]);
@@ -236,6 +277,7 @@ mod tests {
         manifest.insert(PathBuf::from("/x.jsonl"), row);
         let plan = plan_ingest(PlanInput {
             manifest: &manifest,
+            codex_roots: &[],
             discovery: &discovery,
         });
         assert_eq!(plan.to_full_parse.len(), 1);
@@ -258,6 +300,7 @@ mod tests {
         );
         let plan = plan_ingest(PlanInput {
             manifest: &manifest,
+            codex_roots: &[],
             discovery: &discovery,
         });
         assert_eq!(plan.to_full_parse.len(), 1);
@@ -298,6 +341,7 @@ mod tests {
         );
         let plan = plan_ingest(PlanInput {
             manifest: &manifest,
+            codex_roots: &[],
             discovery: &discovery,
         });
         assert_eq!(plan.to_full_parse.len(), 1);
@@ -335,6 +379,7 @@ mod tests {
         );
         let plan = plan_ingest(PlanInput {
             manifest: &manifest,
+            codex_roots: &[],
             discovery: &discovery,
         });
         assert_eq!(plan.to_full_parse.len(), 1);

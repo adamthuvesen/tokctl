@@ -1,7 +1,10 @@
+use crate::paths::is_unused_codex_archive;
 use crate::types::Source;
+use std::cmp::Reverse;
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::fs::Metadata;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 #[derive(Debug, Clone)]
@@ -86,12 +89,82 @@ pub struct DiscoveryError {
     pub reason: String,
 }
 
+fn is_source_file(path: &Path, source: Source) -> bool {
+    match source {
+        Source::Claude => path.extension() == Some(OsStr::new("jsonl")),
+        Source::Codex => plain_log_path(path).extension() == Some(OsStr::new("jsonl")),
+        Source::Cursor => path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("csv")),
+    }
+}
+
+/// Codex compresses a cold `x.jsonl` to `x.jsonl.zst` and removes the plain file.
+pub fn is_compressed_log(path: &Path) -> bool {
+    path.extension() == Some(OsStr::new("zst"))
+}
+
+fn plain_log_path(path: &Path) -> PathBuf {
+    if is_compressed_log(path) {
+        path.with_extension("")
+    } else {
+        path.to_path_buf()
+    }
+}
+
+fn is_rollout_name(name: &str) -> bool {
+    let uuid = name
+        .strip_prefix("rollout-")
+        .and_then(|name| name.strip_suffix(".jsonl"))
+        .and_then(|stem| stem.get(stem.len().checked_sub(36)?..));
+    uuid.is_some_and(|uuid| {
+        uuid.char_indices().all(|(index, c)| match index {
+            8 | 13 | 18 | 23 => c == '-',
+            _ => c.is_ascii_hexdigit(),
+        })
+    })
+}
+
+/// Identity of a Codex log across compression and archiving.
+///
+/// Codex names a log `rollout-<time>-<uuid>.jsonl` and keeps that name when it moves the log
+/// between folders, so the name alone identifies it. Any other name is only unique in its folder.
+pub fn codex_log_key(path: &Path) -> PathBuf {
+    let plain = plain_log_path(path);
+    let rollout_name = plain
+        .file_name()
+        .and_then(OsStr::to_str)
+        .filter(|name| is_rollout_name(name));
+    match rollout_name {
+        Some(name) => PathBuf::from(name),
+        None => plain,
+    }
+}
+
+/// Keep one physical file per Codex log. Like Codex, prefer the plain copy: it is the one
+/// that new records are appended to.
+fn keep_one_copy_per_codex_log(files: &mut Vec<DiscoveredFile>) {
+    files.sort_by_cached_key(|file| {
+        (
+            codex_log_key(&file.path),
+            is_compressed_log(&file.path),
+            Reverse(file.mtime_ns),
+            file.path.clone(),
+        )
+    });
+    files.dedup_by_key(|file| codex_log_key(&file.path));
+    files.sort_by(|left, right| left.path.cmp(&right.path));
+}
+
 fn discover(roots: &[PathBuf], source: Source) -> Discovery {
     let mut out = Discovery::default();
     let mut seen = HashSet::new();
     for requested in roots {
         let root = match requested.canonicalize() {
             Ok(root) => root,
+            Err(_) if source == Source::Codex && is_unused_codex_archive(requested, roots) => {
+                continue;
+            }
             Err(error) => {
                 out.errors.push(DiscoveryError {
                     path: requested.clone(),
@@ -130,14 +203,7 @@ fn discover(roots: &[PathBuf], source: Source) -> Discovery {
             if !entry.file_type().is_file() {
                 continue;
             }
-            let wanted =
-                path.extension()
-                    .and_then(|s| s.to_str())
-                    .is_some_and(|ext| match source {
-                        Source::Cursor => ext.eq_ignore_ascii_case("csv"),
-                        _ => ext == "jsonl",
-                    });
-            if !wanted {
+            if !is_source_file(path, source) {
                 continue;
             }
             match entry.metadata() {
@@ -183,7 +249,9 @@ pub fn discover_claude(roots: &[PathBuf]) -> Discovery {
     discover(roots, Source::Claude)
 }
 pub fn discover_codex(roots: &[PathBuf]) -> Discovery {
-    discover(roots, Source::Codex)
+    let mut discovery = discover(roots, Source::Codex);
+    keep_one_copy_per_codex_log(&mut discovery.files);
+    discovery
 }
 pub fn discover_cursor(roots: &[PathBuf]) -> Discovery {
     discover(roots, Source::Cursor)

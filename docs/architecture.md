@@ -43,6 +43,10 @@ Every scoped query also drops a copy whose id appears in a lower file path withi
 A cached copy under a root the report does not read never suppresses one it does.
 This stops a resumed or forked session from counting the replayed messages twice.
 
+Codex compresses cold logs to `.jsonl.zst` and moves archived ones to `archived_sessions`. It keeps the file name, so `codex_log_key` recognizes a log in any of those forms.
+Discovery keeps one copy per log and prefers the plain one, as Codex does. Once that copy yields usage, its transaction removes cached copies of the same log under the selected roots.
+An unreadable or empty copy leaves the cached usage in place.
+
 Parsing runs in bounded parallel batches. SQLite writes run serially.
 A file replacement publishes its events, manifest, parser provenance, diagnostics, and repository metadata in one transaction.
 A read or parse failure preserves the previous file snapshot.

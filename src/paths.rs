@@ -1,4 +1,5 @@
-use std::path::PathBuf;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone)]
 pub struct ResolvedRoots {
@@ -11,7 +12,8 @@ pub struct ResolveInput<'a> {
     pub flag: Option<&'a str>,
     pub tokctl_env: Option<&'a str>,
     pub tool_env: Option<&'a str>,
-    pub tool_env_suffix: Option<&'a str>,
+    /// Folders below each `tool_env` directory. Empty means the directory itself.
+    pub tool_env_suffixes: &'a [&'a str],
     pub defaults: Vec<PathBuf>,
 }
 
@@ -56,9 +58,13 @@ pub fn resolve_roots(input: ResolveInput<'_>) -> ResolvedRoots {
     }
     if let Some(env) = input.tool_env.filter(|s| !s.trim().is_empty()) {
         let parts = split_csv(env);
-        let roots = match input.tool_env_suffix {
-            Some(suffix) => parts.into_iter().map(|p| p.join(suffix)).collect(),
-            None => parts,
+        let roots = if input.tool_env_suffixes.is_empty() {
+            parts
+        } else {
+            parts
+                .iter()
+                .flat_map(|part| input.tool_env_suffixes.iter().map(|dir| part.join(dir)))
+                .collect()
         };
         return ResolvedRoots {
             roots,
@@ -79,8 +85,34 @@ pub fn default_claude_roots() -> Vec<PathBuf> {
     ]
 }
 
+const CODEX_SESSIONS: &str = "sessions";
+const CODEX_ARCHIVED_SESSIONS: &str = "archived_sessions";
+/// Folders below the Codex home that hold session logs. Archiving a session moves its log.
+pub const CODEX_LOG_DIRS: &[&str] = &[CODEX_SESSIONS, CODEX_ARCHIVED_SESSIONS];
+
 pub fn default_codex_roots() -> Vec<PathBuf> {
-    vec![home_dir().join(".codex").join("sessions")]
+    let codex_home = home_dir().join(".codex");
+    CODEX_LOG_DIRS
+        .iter()
+        .map(|dir| codex_home.join(dir))
+        .collect()
+}
+
+/// Codex creates its archive folder on the first archive, so a missing one is normal
+/// when the sessions folder beside it is also a root.
+pub fn is_unused_codex_archive(root: &Path, roots: &[PathBuf]) -> bool {
+    if root.file_name() != Some(CODEX_ARCHIVED_SESSIONS.as_ref())
+        || !root
+            .symlink_metadata()
+            .is_err_and(|error| error.kind() == ErrorKind::NotFound)
+    {
+        return false;
+    }
+    let sessions = root.with_file_name(CODEX_SESSIONS);
+    roots.contains(&sessions)
+        || sessions
+            .canonicalize()
+            .is_ok_and(|sessions| roots.contains(&sessions))
 }
 
 pub fn default_cursor_roots() -> Vec<PathBuf> {
@@ -122,7 +154,7 @@ mod tests {
             flag: Some("/tmp/flag"),
             tokctl_env: Some("/tmp/env"),
             tool_env: Some("/tmp/tool"),
-            tool_env_suffix: Some("x"),
+            tool_env_suffixes: &["x"],
             defaults: vec![PathBuf::from("/tmp/default")],
         });
         assert!(r.user_supplied);
@@ -135,7 +167,7 @@ mod tests {
             flag: None,
             tokctl_env: Some("/tmp/env1,/tmp/env2"),
             tool_env: None,
-            tool_env_suffix: None,
+            tool_env_suffixes: &[],
             defaults: vec![],
         });
         assert!(r.user_supplied);
@@ -148,7 +180,7 @@ mod tests {
             flag: None,
             tokctl_env: None,
             tool_env: Some("/tmp/claude"),
-            tool_env_suffix: Some("projects"),
+            tool_env_suffixes: &["projects"],
             defaults: vec![],
         });
         assert_eq!(r.roots, vec![PathBuf::from("/tmp/claude/projects")]);
@@ -160,7 +192,7 @@ mod tests {
             flag: None,
             tokctl_env: None,
             tool_env: None,
-            tool_env_suffix: None,
+            tool_env_suffixes: &[],
             defaults: vec![PathBuf::from("/tmp/d")],
         });
         assert!(!r.user_supplied);

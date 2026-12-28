@@ -7,7 +7,7 @@ use crate::cursor_sync::{has_configured_account, sync_active_account};
 use crate::ingest::run::{run_ingest, RunIngestOptions};
 use crate::paths::{
     cursor_sync_cache_dir, default_claude_roots, default_codex_roots, default_cursor_roots,
-    resolve_roots, ResolveInput,
+    resolve_roots, ResolveInput, CODEX_LOG_DIRS,
 };
 use crate::store::{store_path, Store};
 use crate::types::{IngestStats, Source};
@@ -45,14 +45,14 @@ pub fn resolve_root_dirs(
         flag: claude_dir,
         tokctl_env: env("TOKCTL_CLAUDE_DIR").as_deref(),
         tool_env: env("CLAUDE_CONFIG_DIR").as_deref(),
-        tool_env_suffix: Some("projects"),
+        tool_env_suffixes: &["projects"],
         defaults: default_claude_roots(),
     });
     let codex = resolve_roots(ResolveInput {
         flag: codex_dir,
         tokctl_env: env("TOKCTL_CODEX_DIR").as_deref(),
         tool_env: env("CODEX_HOME").as_deref(),
-        tool_env_suffix: Some("sessions"),
+        tool_env_suffixes: CODEX_LOG_DIRS,
         defaults: default_codex_roots(),
     });
     let cursor = cursor_roots(cursor_dir, env("TOKCTL_CURSOR_DIR").as_deref());
@@ -82,7 +82,7 @@ fn cursor_roots(
         flag: cursor_dir,
         tokctl_env: configured_dir,
         tool_env: None,
-        tool_env_suffix: None,
+        tool_env_suffixes: &[],
         defaults: default_cursor_roots(),
     })
 }

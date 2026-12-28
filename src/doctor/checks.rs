@@ -1,7 +1,8 @@
 use super::{CheckSeverity, DoctorCheck};
 use crate::paths::{
     cursor_credentials_path, default_claude_roots, default_codex_roots, default_cursor_roots,
-    resolve_roots, tokscale_cursor_credentials_path, ResolveInput,
+    is_unused_codex_archive, resolve_roots, tokscale_cursor_credentials_path, ResolveInput,
+    CODEX_LOG_DIRS,
 };
 use crate::store::inspection::{CacheFacts, CacheFault};
 use crate::store::schema::SCHEMA_VERSION;
@@ -20,21 +21,21 @@ pub(crate) fn resolve_source_roots(source: Source) -> RootSet {
             flag: None,
             tokctl_env: env("TOKCTL_CLAUDE_DIR").as_deref(),
             tool_env: env("CLAUDE_CONFIG_DIR").as_deref(),
-            tool_env_suffix: Some("projects"),
+            tool_env_suffixes: &["projects"],
             defaults: default_claude_roots(),
         }),
         Source::Codex => resolve_roots(ResolveInput {
             flag: None,
             tokctl_env: env("TOKCTL_CODEX_DIR").as_deref(),
             tool_env: env("CODEX_HOME").as_deref(),
-            tool_env_suffix: Some("sessions"),
+            tool_env_suffixes: CODEX_LOG_DIRS,
             defaults: default_codex_roots(),
         }),
         Source::Cursor => resolve_roots(ResolveInput {
             flag: None,
             tokctl_env: env("TOKCTL_CURSOR_DIR").as_deref(),
             tool_env: None,
-            tool_env_suffix: None,
+            tool_env_suffixes: &[],
             defaults: default_cursor_roots(),
         }),
     };
@@ -52,7 +53,7 @@ pub(crate) fn push_root_check(checks: &mut Vec<DoctorCheck>, source: Source, roo
     let missing: Vec<String> = roots
         .roots
         .iter()
-        .filter(|path| !path.is_dir())
+        .filter(|path| !path.is_dir() && !is_unused_codex_archive(path, &roots.roots))
         .map(|path| path.display().to_string())
         .collect();
     let existing: Vec<String> = roots
