@@ -260,6 +260,47 @@ fn a_codex_copy_is_replaced_only_under_the_selected_roots() {
 }
 
 #[test]
+fn rebuild_keeps_usage_whose_log_is_gone_and_rereads_the_rest() {
+    for source in [Source::Claude, Source::Codex] {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = root(&workspace, "logs");
+        let body = |name: &str, tokens| match source {
+            Source::Claude => claude(name, tokens),
+            _ => codex(tokens),
+        };
+        for (name, tokens) in [("kept", 3), ("deleted", 5), ("unscanned", 7)] {
+            fs::write(root.join(name).with_extension("jsonl"), body(name, tokens)).unwrap();
+        }
+        let mut store = Store::ephemeral().unwrap();
+        run_ingest(&mut store, options(&root, source)).unwrap();
+        fs::remove_file(root.join("deleted.jsonl")).unwrap();
+        run_ingest(&mut store, options(&root, source)).unwrap();
+        // No scan has marked this one missing yet.
+        fs::remove_file(root.join("unscanned.jsonl")).unwrap();
+
+        for _ in 0..2 {
+            store.rebuild().unwrap();
+            let stats = run_ingest(&mut store, options(&root, source)).unwrap();
+            assert_eq!(stats.files_full_parsed, 1);
+            let events = event_rows(&store, QueryScope::default()).unwrap();
+            let mut inputs: Vec<_> = events.iter().map(|event| event.input).collect();
+            inputs.sort_unstable();
+            assert_eq!(inputs, [3, 5, 7]);
+        }
+    }
+}
+
+#[test]
+fn rebuild_drops_synthetic_demo_usage() {
+    let workspace = tempfile::tempdir().unwrap();
+    let demo = tokctl::demo::seed_demo_cache(workspace.path(), false).unwrap();
+    let mut store = Store::open(&demo.cache_path).unwrap();
+    assert!(event_count(&store) > 0);
+    store.rebuild().unwrap();
+    assert_eq!(event_count(&store), 0);
+}
+
+#[test]
 fn deleted_cursor_exports_are_still_purged() {
     let workspace = tempfile::tempdir().unwrap();
     let root = root(&workspace, "cursor");

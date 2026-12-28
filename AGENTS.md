@@ -48,6 +48,7 @@ Cite each enforcer as `path::name`; `enforced_rules_table_cites_real_enforcers` 
 | A file has one provider claim | `tests/ingest_safety.rs::conflicting_provider_claims_fail_before_any_ingest_mutation` |
 | Missing or failed roots never authorize deletion | `tests/ingest_safety.rs::absent_unselected_and_failed_roots_preserve_snapshots`, `tests/ingest_safety.rs::complete_other_provider_root_cannot_purge_unavailable_source` |
 | A deleted Claude or Codex log keeps its events; a deleted Cursor export is purged | `tests/ingest_safety.rs::deleted_logs_keep_their_events_and_a_reappearing_log_does_not_double_count`, `tests/ingest_safety.rs::deleted_cursor_exports_are_still_purged` |
+| `--rebuild` keeps Claude and Codex events whose log is not on disk | `tests/ingest_safety.rs::rebuild_keeps_usage_whose_log_is_gone_and_rereads_the_rest` |
 | A Codex log counts once across its plain, compressed, and archived copies in the selected roots | `tests/ingest_safety.rs::a_codex_log_counts_once_while_it_is_compressed_archived_and_restored`, `tests/ingest_safety.rs::a_codex_copy_is_replaced_only_under_the_selected_roots` |
 | A failed replacement keeps the last valid snapshot | `tests/ingest_safety.rs::malformed_only_replacement_preserves_nonempty_valid_snapshot` |
 | Report values and warnings describe one snapshot | `tests/ingest_safety.rs::read_batches_pin_one_snapshot_and_readonly_queries_reject_changed_provenance`, `tests/cli_behavior.rs::diagnostic_failure_prevents_partial_report_stdout` |

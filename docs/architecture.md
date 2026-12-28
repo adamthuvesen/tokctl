@@ -70,7 +70,7 @@ Schema 8 adds nullable file identity and ctime, plus source-root alias mappings.
 Schema 10 adds `files.missing_since`. A migration adds the column in place and keeps every row.
 Claude and Codex session logs expire or move away, so their cache rows are the only copy of old history. When a complete scan no longer finds one, ingest sets `missing_since` and keeps the file row and its events. The next run does not plan that file again. If the path reappears, the file is parsed like a changed file, and the parse replaces its events, so nothing counts twice. `doctor` reports how many events come from missing logs.
 Cursor exports are the exception. Cursor sync overwrites one `usage.csv` with the full export, and a hand-saved CSV can repeat the same rows. A purged file can therefore come back as rows in another file, and keeping its events would count them twice. Ingest still purges the events of a Cursor CSV that a complete scan no longer finds.
-Unsupported schemas fail without deleting the database. `--rebuild` clears cache data transactionally.
+Unsupported schemas fail without deleting the database. `--rebuild` transactionally forgets every file the logs on disk can restore, then ingests again. Claude and Codex rows whose log is not on disk stay, because the cache is their only copy. Cursor rows are always dropped, because sync downloads the full export again.
 
 Events retain original explicit costs and cost provenance. Parser, price, and calendar fingerprints derive from authoritative definitions.
 A rate change reprices estimated costs. Events keep the 1-hour part of Claude cache writes and, when a Codex row covers several requests, the last prompt size, so repricing picks the right tier without the log. Explicit provider costs stay unchanged.

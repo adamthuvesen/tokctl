@@ -140,7 +140,7 @@ tokctl daily --json
 tokctl daily --claude-dir /a,/b --codex-dir ~/.codex/sessions,~/.codex/archived_sessions
 
 # cache
-tokctl daily --rebuild                    # transactionally clear cache, full re-ingest
+tokctl daily --rebuild                    # read every log again
 tokctl daily --no-cache                   # temporary SQLite, no persistent report cache
 tokctl export-db                          # print cache path (does not create DB)
 ```
@@ -169,7 +169,7 @@ Desktop **Claude.app** and **Codex.app** write to the same JSONL locations as th
 - **Repo attribution:** nearest `.git` ancestor of each event's project path (Claude) or `cwd` (Codex), symlink-normalized. No match → `(no-repo)`.
 - **Ingest:** buffered full-file parsing in bounded parallel batches, followed by serial transactional writes. Unavailable roots and failed reads preserve cached snapshots. Missing files are removed only after a complete scan of their selected root.
 - **Pricing:** static table in [`src/pricing.rs`](src/pricing.rs) for Claude/Codex, including 1-hour Claude cache writes and the higher rates for long prompts; Cursor preserves the row cost from the CSV when present. Unknown priced models count as **$0** with a trailing warning. PRs welcome for new rates.
-- **Cache validity:** parser, pricing, and calendar fingerprints derive from their definitions. Estimated costs and local dates refresh automatically. Explicit Cursor costs remain unchanged. Schema migrations retain supported older caches. Legacy costs with missing provenance remain visibly stale until their sources can be parsed. `--rebuild` explicitly resets cache data.
+- **Cache validity:** parser, pricing, and calendar fingerprints derive from their definitions. Estimated costs and local dates refresh automatically. Explicit Cursor costs remain unchanged. Schema migrations retain supported older caches. Legacy costs with missing provenance remain visibly stale until their sources can be parsed. `--rebuild` reads every log again and keeps Claude and Codex usage whose log is gone, because the cache is its only copy. To start empty, delete the cache file.
 
 ### Poking at SQLite directly
 

@@ -118,12 +118,18 @@ impl Store {
         })
     }
 
+    /// Forget everything the logs on disk can restore, so the next ingest reads them again.
+    ///
+    /// Claude and Codex usage whose log is not on disk stays: the cache is its only copy.
     pub fn rebuild(&mut self) -> anyhow::Result<()> {
         let _lock = self.path.as_deref().map(acquire_ingest_lock).transpose()?;
         let tx = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        tx.execute_batch("DELETE FROM events; DELETE FROM files; DELETE FROM repos; DELETE FROM ingest_diagnostics; DELETE FROM parser_provenance; DELETE FROM meta WHERE key='demo_marker';")?;
+        for path in writes::restorable_paths(&tx)? {
+            writes::delete_file_and_events(&tx, &path)?;
+        }
+        tx.execute_batch("DELETE FROM repos WHERE key NOT IN (SELECT repo FROM events WHERE repo IS NOT NULL); DELETE FROM meta WHERE key='demo_marker';")?;
         tx.execute("INSERT INTO meta(key,value) VALUES('generation','1') ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1", [])?;
         tx.commit()?;
         Ok(())
