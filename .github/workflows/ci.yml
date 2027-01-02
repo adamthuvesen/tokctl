@@ -54,13 +54,28 @@ jobs:
           toolchain: ${{ steps.rust-version.outputs.version }}
           components: ${{ (matrix.lane == 'Lint' || (matrix.lane == 'Rust' && runner.os == 'Linux')) && 'clippy, rustfmt' || '' }}
 
+      # Restore only release dependencies. The previous mixed cache also
+      # contains debug artifacts, so use it only to bootstrap this cache.
+      - name: Restore release dependencies
+        if: matrix.lane == 'Release'
+        id: release-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &release-paths |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            target/release
+          key: release-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-version.outputs.version }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: release-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-version.outputs.version }}-
+
       - name: Cache cargo
+        if: matrix.lane != 'Release' || !steps.release-cache.outputs.cache-matched-key
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # Verify reads the test dependencies. Only Rust writes that cache.
           # Clippy needs its own metadata when the lockfile changes.
           key: ${{ matrix.lane == 'Lint' && 'lint' || matrix.lane != 'Release' && 'checks' || '' }}
-          save-if: ${{ github.event_name == 'push' && matrix.lane != 'Verify' }}
+          save-if: ${{ github.event_name == 'push' && matrix.lane != 'Verify' && matrix.lane != 'Release' }}
 
       - name: Install just 1.45.0
         shell: bash
@@ -87,7 +102,24 @@ jobs:
         if: matrix.lane == 'Release'
         env:
           RUSTUP_TOOLCHAIN: ${{ steps.rust-version.outputs.version }}
-        run: just build
+          CACHE_HIT: ${{ steps.release-cache.outputs.cache-hit }}
+        shell: bash
+        run: |
+          just build
+          echo "Release build took ${SECONDS}s. Exact Cargo cache hit: ${CACHE_HIT:-false}." >> "$GITHUB_STEP_SUMMARY"
+
+      # Always compile the application on the next run, even on a cache hit.
+      - name: Remove workspace artifacts before saving
+        if: &save-release github.event_name == 'push' && matrix.lane == 'Release' && steps.release-cache.outputs.cache-hit != 'true'
+        env:
+          RUSTUP_TOOLCHAIN: ${{ steps.rust-version.outputs.version }}
+        run: cargo clean --release -p tokctl
+      - name: Save release dependencies
+        if: *save-release
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *release-paths
+          key: ${{ steps.release-cache.outputs.cache-primary-key }}
 
       - name: Install uv
         if: matrix.lane == 'Lint' || (matrix.lane == 'Rust' && runner.os == 'Linux')
