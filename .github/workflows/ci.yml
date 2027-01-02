@@ -48,14 +48,21 @@ jobs:
               version = tomllib.loads(Path("rust-toolchain.toml").read_text())["toolchain"]["channel"]
           print(f"version={version}")
           PY
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master (2026-10-16), no release tags
-        with:
-          toolchain: ${{ steps.rust-version.outputs.version }}
-          components: ${{ (matrix.lane == 'Lint' || (matrix.lane == 'Rust' && runner.os == 'Linux')) && 'clippy, rustfmt' || '' }}
 
-      # Restore only release dependencies. The previous mixed cache also
-      # contains debug artifacts, so use it only to bootstrap this cache.
+      # Release cache keys use the requested version, so rustup can run
+      # during the download. Redirect all streams across the step boundary.
+      - name: Start release toolchain install
+        if: matrix.lane == 'Release'
+        shell: bash
+        env:
+          TOOLCHAIN: ${{ steps.rust-version.outputs.version }}
+        run: |
+          (
+            status=0
+            rustup toolchain install "$TOOLCHAIN" --profile minimal --no-self-update || status=$?
+            echo "$status" > "$RUNNER_TEMP/rustup.status"
+          ) </dev/null > "$RUNNER_TEMP/rustup.log" 2>&1 &
+
       - name: Restore release dependencies
         if: matrix.lane == 'Release'
         id: release-cache
@@ -67,15 +74,6 @@ jobs:
             target/release
           key: release-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-version.outputs.version }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: release-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-version.outputs.version }}-
-
-      - name: Cache cargo
-        if: matrix.lane != 'Release' || !steps.release-cache.outputs.cache-matched-key
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          # Verify reads the test dependencies. Only Rust writes that cache.
-          # Clippy needs its own metadata when the lockfile changes.
-          key: ${{ matrix.lane == 'Lint' && 'lint' || matrix.lane != 'Release' && 'checks' || '' }}
-          save-if: ${{ github.event_name == 'push' && matrix.lane != 'Verify' && matrix.lane != 'Release' }}
 
       - name: Install just 1.45.0
         shell: bash
@@ -95,6 +93,35 @@ jobs:
           mkdir just-bin
           tar -xzf just.tar.gz -C just-bin just
           echo "$RUNNER_TEMP/just-bin" >> "$GITHUB_PATH"
+
+      - name: Wait for release toolchain
+        if: matrix.lane == 'Release'
+        id: rustup
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          until [[ -s "$RUNNER_TEMP/rustup.status" ]]; do sleep 0.2; done
+          cat "$RUNNER_TEMP/rustup.log"
+          if [[ $(cat "$RUNNER_TEMP/rustup.status") == 0 ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Use the standard installer for checks and as a fallback if rustup failed.
+      - name: Install Rust
+        if: steps.rustup.outputs.ready != 'true'
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master (2026-10-16), no release tags
+        with:
+          toolchain: ${{ steps.rust-version.outputs.version }}
+          components: ${{ (matrix.lane == 'Lint' || (matrix.lane == 'Rust' && runner.os == 'Linux')) && 'clippy, rustfmt' || '' }}
+
+      - name: Cache cargo
+        if: matrix.lane != 'Release'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Verify reads the test dependencies. Only Rust writes that cache.
+          # Clippy needs its own metadata when the lockfile changes.
+          key: ${{ matrix.lane == 'Lint' && 'lint' || 'checks' }}
+          save-if: ${{ github.event_name == 'push' && matrix.lane != 'Verify' }}
 
       # just slow = test-minimal + build. Release has its own Cargo profile
       # and does not need the debug artifacts, uv or the test results.
