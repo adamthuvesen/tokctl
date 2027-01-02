@@ -24,6 +24,11 @@ jobs:
         exclude:
           - os: macos-latest
             toolchain: msrv
+        # macOS spent 93s in lint before starting tests on d26f462.
+        # Linux keeps the complete local fast lane on one runner.
+        include:
+          - {lane: Lint, os: macos-latest, toolchain: pinned}
+          - {lane: Verify, os: macos-latest, toolchain: pinned}
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -47,14 +52,15 @@ jobs:
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master (2026-10-16), no release tags
         with:
           toolchain: ${{ steps.rust-version.outputs.version }}
-          components: ${{ matrix.lane == 'Rust' && 'clippy, rustfmt' || '' }}
+          components: ${{ (matrix.lane == 'Lint' || (matrix.lane == 'Rust' && runner.os == 'Linux')) && 'clippy, rustfmt' || '' }}
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          # Release can reuse the original cache. Keep test artifacts separate.
-          key: ${{ matrix.lane == 'Rust' && 'checks' || '' }}
-          save-if: ${{ github.event_name == 'push' }}
+          # Verify reads the test dependencies. Only Rust writes that cache.
+          # Clippy needs its own metadata when the lockfile changes.
+          key: ${{ matrix.lane == 'Lint' && 'lint' || matrix.lane != 'Release' && 'checks' || '' }}
+          save-if: ${{ github.event_name == 'push' && matrix.lane != 'Verify' }}
 
       - name: Install just 1.45.0
         shell: bash
@@ -84,25 +90,33 @@ jobs:
         run: just build
 
       - name: Install uv
-        if: matrix.lane == 'Rust'
+        if: matrix.lane == 'Lint' || (matrix.lane == 'Rust' && runner.os == 'Linux')
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           version: "0.13.5"
           save-cache: ${{ github.event_name == 'push' }}
 
       - name: Check
-        if: matrix.lane == 'Rust'
+        if: matrix.lane == 'Rust' && runner.os == 'Linux'
         env: &check-env
           RUSTUP_TOOLCHAIN: ${{ steps.rust-version.outputs.version }}
           # Skip debug symbols on ephemeral runners. Keep debug assertions.
           CARGO_PROFILE_DEV_DEBUG: "0"
         run: just check
+      - name: Format and lint
+        if: matrix.lane == 'Lint'
+        env: *check-env
+        run: just fmt lint
+      - name: Test all features
+        if: matrix.lane == 'Rust' && runner.os == 'macOS'
+        env: *check-env
+        run: just test
       - name: Test without default features
         if: matrix.lane == 'Rust'
         env: *check-env
         run: just test-minimal
       - name: Drive the binary
-        if: matrix.lane == 'Rust'
+        if: matrix.lane == 'Verify' || (matrix.lane == 'Rust' && runner.os == 'Linux')
         env: *check-env
         run: |
           just verify all
