@@ -5,22 +5,24 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   rust:
-    name: Rust (${{ matrix.os }}, ${{ matrix.toolchain }})
+    name: ${{ matrix.lane }} (${{ matrix.os }}, ${{ matrix.toolchain }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            toolchain: pinned
+        lane: [Rust, Release]
+        os: [ubuntu-latest, macos-latest]
+        toolchain: [pinned, msrv]
+        exclude:
           - os: macos-latest
-            toolchain: pinned
-          - os: ubuntu-latest
             toolchain: msrv
     steps:
       - name: Checkout
@@ -45,29 +47,63 @@ jobs:
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master (2026-10-16), no release tags
         with:
           toolchain: ${{ steps.rust-version.outputs.version }}
-          components: clippy, rustfmt
+          components: ${{ matrix.lane == 'Rust' && 'clippy, rustfmt' || '' }}
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Release can reuse the original cache. Keep test artifacts separate.
+          key: ${{ matrix.lane == 'Rust' && 'checks' || '' }}
+          save-if: ${{ github.event_name == 'push' }}
 
-      - name: Install just
-        run: cargo install just --locked --version 1.45.0
-      # check lints the Python verify script with `uvx ruff`.
+      - name: Install just 1.45.0
+        shell: bash
+        run: |
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Linux-X64)
+              target=x86_64-unknown-linux-musl
+              sha=dc3f958aaf8c6506dd90426e9b03f86dd15e74a6467ee0e54929f750af3d9e49 ;;
+            macOS-ARM64)
+              target=aarch64-apple-darwin
+              sha=5bcffd1e4b2b24f71a2acff52a604e9da03615679c0b3045a8c921c95cf1532c ;;
+            *) echo "Unsupported runner $RUNNER_OS-$RUNNER_ARCH" >&2; exit 1 ;;
+          esac
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o just.tar.gz "https://github.com/casey/just/releases/download/1.45.0/just-1.45.0-$target.tar.gz"
+          echo "$sha  just.tar.gz" | shasum -a 256 -c -
+          mkdir just-bin
+          tar -xzf just.tar.gz -C just-bin just
+          echo "$RUNNER_TEMP/just-bin" >> "$GITHUB_PATH"
+
+      # just slow = test-minimal + build. Release has its own Cargo profile
+      # and does not need the debug artifacts, uv or the test results.
+      - name: Build release
+        if: matrix.lane == 'Release'
+        env:
+          RUSTUP_TOOLCHAIN: ${{ steps.rust-version.outputs.version }}
+        run: just build
+
       - name: Install uv
+        if: matrix.lane == 'Rust'
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           version: "0.13.5"
+          save-cache: ${{ github.event_name == 'push' }}
+
       - name: Check
-        env:
+        if: matrix.lane == 'Rust'
+        env: &check-env
           RUSTUP_TOOLCHAIN: ${{ steps.rust-version.outputs.version }}
+          # Skip debug symbols on ephemeral runners. Keep debug assertions.
+          CARGO_PROFILE_DEV_DEBUG: "0"
         run: just check
-      - name: Verify
-        env:
-          RUSTUP_TOOLCHAIN: ${{ steps.rust-version.outputs.version }}
-        run: just slow
+      - name: Test without default features
+        if: matrix.lane == 'Rust'
+        env: *check-env
+        run: just test-minimal
       - name: Drive the binary
-        env:
-          RUSTUP_TOOLCHAIN: ${{ steps.rust-version.outputs.version }}
+        if: matrix.lane == 'Rust'
+        env: *check-env
         run: |
           just verify all
           just verify control
