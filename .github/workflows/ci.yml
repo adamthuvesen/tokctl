@@ -54,8 +54,6 @@ jobs:
           toolchain: ${{ steps.rust-version.outputs.version }}
           components: ${{ (matrix.lane == 'Lint' || (matrix.lane == 'Rust' && runner.os == 'Linux')) && 'clippy, rustfmt' || '' }}
 
-      # Restore only release dependencies. The previous mixed cache also
-      # contains debug artifacts, so use it only to bootstrap this cache.
       - name: Restore release dependencies
         if: matrix.lane == 'Release'
         id: release-cache
@@ -69,13 +67,13 @@ jobs:
           restore-keys: release-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-version.outputs.version }}-
 
       - name: Cache cargo
-        if: matrix.lane != 'Release' || !steps.release-cache.outputs.cache-matched-key
+        if: matrix.lane != 'Release'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # Verify reads the test dependencies. Only Rust writes that cache.
           # Clippy needs its own metadata when the lockfile changes.
-          key: ${{ matrix.lane == 'Lint' && 'lint' || matrix.lane != 'Release' && 'checks' || '' }}
-          save-if: ${{ github.event_name == 'push' && matrix.lane != 'Verify' && matrix.lane != 'Release' }}
+          key: ${{ matrix.lane == 'Lint' && 'lint' || 'checks' }}
+          save-if: ${{ github.event_name == 'push' && matrix.lane != 'Verify' }}
 
       - name: Install just 1.45.0
         shell: bash
