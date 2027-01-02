@@ -55,6 +55,7 @@ jobs:
           components: ${{ (matrix.lane == 'Lint' || (matrix.lane == 'Rust' && runner.os == 'Linux')) && 'clippy, rustfmt' || '' }}
 
       - name: Cache cargo
+        id: cargo-cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # Verify reads the test dependencies. Only Rust writes that cache.
@@ -87,7 +88,11 @@ jobs:
         if: matrix.lane == 'Release'
         env:
           RUSTUP_TOOLCHAIN: ${{ steps.rust-version.outputs.version }}
-        run: just build
+          CACHE_HIT: ${{ steps.cargo-cache.outputs.cache-hit }}
+        shell: bash
+        run: |
+          just build
+          echo "Release build took ${SECONDS}s. Exact Cargo cache hit: ${CACHE_HIT:-false}." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Install uv
         if: matrix.lane == 'Lint' || (matrix.lane == 'Rust' && runner.os == 'Linux')
